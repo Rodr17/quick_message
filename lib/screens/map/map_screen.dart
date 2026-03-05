@@ -1,0 +1,444 @@
+import 'dart:developer' as developer;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:provider/provider.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:quick_message/utils/upload_test_data.dart';
+import 'package:quick_message/widgets/common/gradient_button.dart';
+import '../../config/app_colors.dart';
+import '../../config/app_text_styles.dart';
+import '../../config/app_spacing.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/delivery_provider.dart';
+import '../../models/delivery.dart';
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({super.key});
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  final Set<Marker> _markers = {};
+  GoogleMapController? _mapController;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeMap();
+    });
+  }
+
+  @override
+  void dispose() {
+    _mapController?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initializeMap() async {
+    try {
+      final deliveryProvider = context.read<DeliveryProvider>();
+      final authProvider = context.read<AuthProvider>();
+
+      // Get current location
+      await deliveryProvider.getCurrentLocation();
+
+      // Listen to available deliveries
+      deliveryProvider.listenToAvailableDeliveries();
+
+      // Listen to driver's deliveries
+      if (authProvider.firebaseUser != null) {
+        developer.log('Listening to driver deliveries for user: ${authProvider.firebaseUser!.uid}');
+        deliveryProvider.listenToDriverDeliveries(authProvider.firebaseUser!.uid);
+      }
+    } catch (e) {
+      developer.log('Error initializing map: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al inicializar el mapa: $e'),
+            backgroundColor: AppColors.errorRed,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
+  void _updateMarkers(List<Delivery> deliveries) {
+    _markers.clear();
+
+    for (var delivery in deliveries) {
+      _markers.add(
+        Marker(
+          markerId: MarkerId(delivery.id),
+          position: LatLng(delivery.latitude, delivery.longitude),
+          icon: BitmapDescriptor.defaultMarkerWithHue(_getMarkerColor(delivery.priority)),
+          infoWindow: InfoWindow(title: _maskName(delivery.debtorName), snippet: delivery.address),
+          onTap: () {
+            context.read<DeliveryProvider>().selectDelivery(delivery);
+          },
+        ),
+      );
+    }
+  }
+
+  double _getMarkerColor(Priority priority) {
+    switch (priority) {
+      case Priority.alta:
+        return BitmapDescriptor.hueRed;
+      case Priority.media:
+        return BitmapDescriptor.hueYellow;
+      case Priority.baja:
+        return BitmapDescriptor.hueGreen;
+    }
+  }
+
+  /// Oculta parcialmente el nombre para proteger privacidad
+  /// Ejemplo: "Jairo Andrade" -> "J*** A******"
+  String _maskName(String fullName) {
+    final parts = fullName.trim().split(' ');
+
+    if (parts.isEmpty) return '****';
+
+    return parts
+        .map((part) {
+          if (part.isEmpty) return '';
+
+          // Mostrar primera letra + asteriscos por el resto
+          final firstChar = part[0];
+          final maskedChars = '*' * (part.length - 1);
+
+          return '$firstChar$maskedChars';
+        })
+        .join(' ');
+  }
+
+  Future<void> _acceptDelivery() async {
+    final deliveryProvider = context.read<DeliveryProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final delivery = deliveryProvider.selectedDelivery;
+
+    if (delivery == null || authProvider.firebaseUser == null) return;
+
+    final success = await deliveryProvider.acceptDelivery(delivery.id, authProvider.firebaseUser!.uid);
+
+    if (!mounted) return;
+
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Entrega aceptada correctamente'), backgroundColor: AppColors.primaryGreen),
+      );
+      deliveryProvider.clearSelectedDelivery();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(deliveryProvider.errorMessage ?? 'Error al asignar entrega'),
+          backgroundColor: AppColors.errorRed,
+        ),
+      );
+    }
+  }
+
+  /// Centra la cámara del mapa en la ubicación actual del usuario
+  Future<void> _goToCurrentLocation() async {
+    try {
+      final deliveryProvider = context.read<DeliveryProvider>();
+
+      // Actualizar ubicación actual
+      await deliveryProvider.getCurrentLocation();
+
+      // Si tenemos la ubicación y el controller del mapa
+      if (deliveryProvider.currentPosition != null && _mapController != null) {
+        final currentPosition = deliveryProvider.currentPosition!;
+
+        // Animar la cámara a la ubicación actual
+        await _mapController!.animateCamera(
+          CameraUpdate.newCameraPosition(
+            CameraPosition(target: LatLng(currentPosition.latitude, currentPosition.longitude), zoom: 17.5),
+          ),
+        );
+
+        developer.log('Cámara centrada en ubicación actual: ${currentPosition.latitude}, ${currentPosition.longitude}');
+      }
+    } catch (e) {
+      developer.log('Error al ir a ubicación actual: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al obtener ubicación actual'), backgroundColor: AppColors.errorRed),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Consumer<DeliveryProvider>(
+        builder: (context, deliveryProvider, child) {
+          if (deliveryProvider.currentPosition == null) {
+            return const Center(child: CircularProgressIndicator(color: AppColors.primaryGreen));
+          }
+
+          _updateMarkers(deliveryProvider.availableDeliveries);
+
+          return Stack(
+            children: [
+              // Map
+              GoogleMap(
+                onMapCreated: (controller) {
+                  _mapController = controller;
+                  developer.log('GoogleMap created successfully');
+                },
+                initialCameraPosition: CameraPosition(
+                  target: LatLng(
+                    deliveryProvider.currentPosition!.latitude,
+                    deliveryProvider.currentPosition!.longitude,
+                  ),
+                  zoom: 17.5,
+                ),
+                markers: _markers,
+                myLocationEnabled: true,
+                myLocationButtonEnabled: false,
+                zoomControlsEnabled: false,
+              ),
+
+              SafeArea(
+                child: Stack(
+                  children: [
+                    // Botón de Mí Ubicación (arriba derecha)
+                    Positioned(
+                      top: 16.h,
+                      right: 16.w,
+                      child: GestureDetector(
+                        onTap: () async {
+                          await _goToCurrentLocation();
+                        },
+                        child: Container(
+                          width: 40.w,
+                          height: 40.h,
+                          padding: EdgeInsets.all(5.r),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0779BE),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.1),
+                                blurRadius: 8,
+                                offset: const Offset(2, 5),
+                              ),
+                            ],
+                          ),
+                          child: Image.asset('assets/icons/common/pin.png', width: 30.w, height: 30.h),
+                        ),
+                      ),
+                    ),
+
+                    // Botón de filtrar por tipo de carta
+                    Positioned(
+                      top: 65.h,
+                      right: 16.w,
+                      child: GestureDetector(
+                        onTap: () {
+                          // Acción para mostrar ruta
+                          uploadTestDataToFirestore(context);
+                        },
+                        child: Container(
+                          width: 40.w,
+                          height: 40.h,
+                          padding: EdgeInsets.all(5.r),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0779BE),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.1),
+                                blurRadius: 8,
+                                offset: const Offset(2, 5),
+                              ),
+                            ],
+                          ),
+                          child: Image.asset('assets/icons/common/documents.png', width: 30.w, height: 30.h),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Bottom sheet for selected delivery
+              if (deliveryProvider.selectedDelivery != null) _buildBottomSheet(deliveryProvider.selectedDelivery!),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildBottomSheet(Delivery delivery) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.38,
+      minChildSize: 0.12,
+      maxChildSize: 0.38,
+      builder: (context, scrollController) {
+        return Container(
+          padding: EdgeInsets.symmetric(horizontal: AppSpacing.pagePaddingHorizontal),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.only(topLeft: Radius.circular(20.r), topRight: Radius.circular(20.r)),
+            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0, -2))],
+          ),
+          child: ListView(
+            controller: scrollController,
+            padding: EdgeInsets.zero,
+            children: [
+              SizedBox(height: AppSpacing.pagePaddingVertical),
+
+              // Handle
+              Center(
+                child: Container(
+                  width: 47.w,
+                  height: 4.h,
+                  decoration: BoxDecoration(color: Color(0xFFD9D9D9), borderRadius: BorderRadius.circular(2.r)),
+                ),
+              ),
+              SizedBox(height: 9.h),
+
+              // Nombre conductor (parcialmente oculto)
+              Text(_maskName(delivery.debtorName), style: AppTextStyles.heading4),
+
+              SizedBox(height: AppSpacing.sm),
+
+              // Prioridad
+              Row(
+                spacing: 10.w,
+                children: [
+                  Text('Prioridad: ', style: AppTextStyles.bodyMedium.copyWith(fontSize: 16.sp)),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 2.h),
+                    decoration: BoxDecoration(
+                      color: _getPriorityColor(delivery.priority),
+                      borderRadius: BorderRadius.circular(20.r),
+                    ),
+                    child: Text(
+                      delivery.priority.name.toUpperCase(),
+                      style: AppTextStyles.bodySmall.copyWith(
+                        fontSize: 16.sp,
+                        color: AppColors.backgroundWhite,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              SizedBox(height: AppSpacing.md),
+
+              // Dirección
+              Row(
+                spacing: 5.w,
+                children: [
+                  Image.asset('assets/icons/common/pin.png', width: 20.w, height: 20.h),
+                  Expanded(
+                    child: Text(
+                      delivery.address,
+                      style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w300),
+                    ),
+                  ),
+                ],
+              ),
+
+              SizedBox(height: AppSpacing.sm),
+
+              // Tipo Carta
+              Row(
+                spacing: 5.w,
+                children: [
+                  Image.asset('assets/icons/common/documents.png', width: 20.w, height: 20.h),
+                  Text(delivery.documentType, style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w300)),
+                ],
+              ),
+
+              SizedBox(height: AppSpacing.sm),
+
+              // Fecha límite
+              Row(
+                spacing: 5.w,
+                children: [
+                  Image.asset('assets/icons/common/clock.png', width: 20.w, height: 20.h),
+                  Text(
+                    'Fecha límite: ${_formatDate(delivery.deadline)}',
+                    style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w300),
+                  ),
+                ],
+              ),
+
+              SizedBox(height: AppSpacing.sm),
+
+              // Pago por entrega
+              Row(
+                spacing: 5.w,
+                children: [
+                  Image.asset('assets/icons/common/money.png', width: 20.w, height: 20.h),
+                  Text(
+                    'Pago por entrega: \$${delivery.payment.toStringAsFixed(2)}',
+                    style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w300),
+                  ),
+                ],
+              ),
+
+              SizedBox(height: AppSpacing.lg),
+
+              // Accept button
+              Consumer<DeliveryProvider>(
+                builder: (context, provider, child) {
+                  return GradientButton(
+                    text: 'Aceptar Entrega',
+                    onPressed: provider.isLoading ? null : _acceptDelivery,
+                    isLoading: provider.isLoading,
+                  );
+
+                  // return ElevatedButton(
+                  //   onPressed: provider.isLoading ? null : _acceptDelivery,
+                  //   style: ElevatedButton.styleFrom(
+                  //     backgroundColor: AppColors.primaryGreen,
+                  //     padding: const EdgeInsets.symmetric(vertical: 16),
+                  //     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  //   ),
+                  //   child: provider.isLoading
+                  //       ? const SizedBox(
+                  //           height: 20,
+                  //           width: 20,
+                  //           child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                  //         )
+                  //       : Text('Aceptar Entrega', style: AppTextStyles.buttonLarge),
+                  // );
+                },
+              ),
+
+              SizedBox(height: AppSpacing.md),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Color _getPriorityColor(Priority priority) {
+    switch (priority) {
+      case Priority.alta:
+        return AppColors.priorityHigh;
+      case Priority.media:
+        return AppColors.priorityMedium;
+      case Priority.baja:
+        return AppColors.priorityLow;
+    }
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.day}/${date.month}/${date.year}';
+  }
+}

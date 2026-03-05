@@ -1,0 +1,38 @@
+{
+  "project_info": {
+    "project_number": "629738681133",
+    "project_id": "app-d2d-qm",
+    "storage_bucket": "app-d2d-qm.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:629738681133:android:c7b32a55368c8e352799a4",
+        "android_client_info": {
+          "package_name": "com.example.quick_message"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "629738681133-sa8s6vt2f13e2jl784tv58ukmhs938gu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.quick_message",
+            "certificate_hash": "b8d2e3ceaf8ab243071e6fb419baa224e33fba09"
+          }
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBmpb1QlemsUpYIIPIbK1wvj31fs94-0mM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

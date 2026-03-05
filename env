@@ -1,0 +1,217 @@
+# ===================================
+# EJEMPLO DE VARIABLES DE ENTORNO
+# ===================================
+# 
+# IMPORTANTE: Este archivo es solo un EJEMPLO.
+# 
+# Para usarlo:
+# 1. Copia este archivo: cp .env.example .env
+# 2. Reemplaza los valores con tus credenciales reales
+# 3. NUNCA comitees el archivo .env al repositorio
+# 4. Agrega .env a tu .gitignore
+#
+# ===================================
+
+# ===================================
+# FIREBASE (Para Cloud Functions)
+# ===================================
+
+# Obtén estos valores de:
+# Firebase Console > Project Settings > Service Accounts > Generate Private Key
+
+FIREBASE_PROJECT_ID=your-project-id
+FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@your-project-id.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nXXXX...\n-----END PRIVATE KEY-----\n"
+
+# ===================================
+# EMAIL - OPCIÓN 1: Gmail
+# ===================================
+
+# Para obtener App Password de Gmail:
+# 1. Habilita 2FA: https://myaccount.google.com/security
+# 2. Genera App Password: https://myaccount.google.com/apppasswords
+# 3. Copia el password de 16 caracteres (formato: xxxx xxxx xxxx xxxx)
+
+EMAIL_USER=tu-email@gmail.com
+EMAIL_PASSWORD=xxxx xxxx xxxx xxxx
+
+# ===================================
+# EMAIL - OPCIÓN 2: SendGrid
+# ===================================
+
+# Para obtener API Key de SendGrid:
+# 1. Regístrate en https://sendgrid.com/
+# 2. Ve a Settings > API Keys
+# 3. Crea "API Key" con Full Access
+# 4. Copia la API Key (empieza con SG....)
+
+SENDGRID_API_KEY=SG.xxxxxxxxxxxxxxxxxxxxxx
+
+# ===================================
+# EMAIL - OPCIÓN 3: Mailgun
+# ===================================
+
+MAILGUN_API_KEY=key-xxxxxxxxxxxxxxxxxxxxxx
+MAILGUN_DOMAIN=mg.tu-dominio.com
+
+# ===================================
+# EMAIL - CONFIGURACIÓN GENERAL
+# ===================================
+
+EMAIL_FROM=Quick Message <noreply@quickmessage.com>
+EMAIL_REPLY_TO=support@quickmessage.com
+
+# ===================================
+# FLUTTER (Para desarrollo local)
+# ===================================
+
+# Google Maps API Key
+# Obtén en: https://console.cloud.google.com/google/maps-apis
+GOOGLE_MAPS_API_KEY_ANDROID=AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+GOOGLE_MAPS_API_KEY_IOS=AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+
+# ===================================
+# Figma
+# ===================================
+
+FIGMA_TOKEN=
+
+# ===================================
+# CLOUD FUNCTIONS (Configuración)
+# ===================================
+
+# Región de despliegue
+FUNCTIONS_REGION=us-central1
+
+# Timeout en segundos (máximo: 540 para plan Blaze)
+FUNCTIONS_TIMEOUT=60
+
+# Memoria asignada (128MB, 256MB, 512MB, 1GB, 2GB, 4GB, 8GB)
+FUNCTIONS_MEMORY=256MB
+
+# ===================================
+# RATE LIMITING
+# ===================================
+
+# Máximo de intentos de recuperación de contraseña por hora
+MAX_PASSWORD_RESET_ATTEMPTS=3
+
+# Ventana de tiempo para rate limiting (en milisegundos)
+RATE_LIMIT_WINDOW=3600000
+
+# ===================================
+# SEGURIDAD
+# ===================================
+
+# Tiempo de expiración de códigos de verificación (en minutos)
+VERIFICATION_CODE_EXPIRY=10
+
+# Longitud del código de verificación (4 dígitos recomendado)
+VERIFICATION_CODE_LENGTH=4
+
+# ===================================
+# URLS
+# ===================================
+
+# URL de la app (para deep links en emails)
+APP_URL=https://quickmessage.com
+
+# URL del panel de admin
+ADMIN_URL=https://admin.quickmessage.com
+
+# ===================================
+# DESARROLLO
+# ===================================
+
+# Modo debug (true/false)
+DEBUG_MODE=false
+
+# Mostrar códigos de verificación en logs (SOLO DESARROLLO)
+SHOW_VERIFICATION_CODES_IN_LOGS=false
+
+# ===================================
+# MONITOREO
+# ===================================
+
+# Sentry DSN (para tracking de errores)
+SENTRY_DSN=https://xxxxxx@sentry.io/xxxxxx
+
+# Google Analytics
+GA_TRACKING_ID=G-XXXXXXXXXX
+
+# ===================================
+# PAGOS (Si aplica en el futuro)
+# ===================================
+
+# Stripe
+STRIPE_PUBLISHABLE_KEY=pk_test_XXXXXXXXXXXXXXXXXXXX
+STRIPE_SECRET_KEY=sk_test_XXXXXXXXXXXXXXXXXXXX
+
+# ===================================
+# ALMACENAMIENTO
+# ===================================
+
+# Firebase Storage bucket
+STORAGE_BUCKET=your-project-id.appspot.com
+
+# Tamaño máximo de archivos (en MB)
+MAX_FILE_SIZE=10
+
+# ===================================
+# NOTIFICACIONES PUSH (FCM)
+# ===================================
+
+# Server Key de Firebase Cloud Messaging
+# Obtén en: Firebase Console > Project Settings > Cloud Messaging
+FCM_SERVER_KEY=AAAA...
+
+# ===================================
+# CONFIGURACIÓN DE CLOUD FUNCTIONS
+# ===================================
+
+# Para configurar en Firebase Functions usando el CLI:
+#
+# firebase functions:config:set email.user="tu-email@gmail.com"
+# firebase functions:config:set email.password="xxxx xxxx xxxx xxxx"
+# firebase functions:config:set sendgrid.api_key="SG.xxxx"
+# firebase functions:config:set app.url="https://quickmessage.com"
+#
+# Para ver la configuración actual:
+# firebase functions:config:get
+#
+# Para descargar configuración local:
+# firebase functions:config:get > .runtimeconfig.json
+
+# ===================================
+# NOTAS DE SEGURIDAD
+# ===================================
+
+# ⚠️ IMPORTANTE:
+# 
+# 1. NUNCA comitees este archivo con valores reales al repositorio
+# 2. Usa diferentes credenciales para desarrollo y producción
+# 3. Rota las API keys periódicamente
+# 4. Limita los permisos de las service accounts al mínimo necesario
+# 5. Habilita 2FA en todas las cuentas
+# 6. Usa Firebase Functions config para producción, no variables de entorno
+# 7. Revisa los logs de acceso regularmente
+# 8. Implementa rate limiting en todas las APIs públicas
+# 9. Usa HTTPS siempre
+# 10. Mantén las dependencias actualizadas
+
+# ===================================
+# COMANDOS ÚTILES
+# ===================================
+
+# Verificar que .env está en .gitignore:
+# grep ".env" .gitignore
+
+# Validar que no hay credenciales en git:
+# git log --all --full-history --source -- .env
+
+# Generar secreto aleatorio (para JWT, etc):
+# openssl rand -base64 32
+
+# ===================================
+# FIN DEL ARCHIVO DE EJEMPLO
+# ===================================

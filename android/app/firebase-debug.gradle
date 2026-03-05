@@ -1,0 +1,22 @@
+// Configuración específica para debug mode
+android {
+    buildTypes {
+        debug {
+            // Deshabilitar minify en debug para builds más rápidos
+            minifyEnabled false
+            shrinkResources false
+            
+            // Configuración de Firebase para debug
+            manifestPlaceholders = [
+                firebase_analytics_collection_enabled: "false",
+                firebase_performance_collection_enabled: "false",
+                firebase_crashlytics_collection_enabled: "false"
+            ]
+            
+            // Deshabilitar Crashlytics en debug
+            firebaseCrashlytics {
+                mappingFileUploadEnabled false
+            }
+        }
+    }
+}

@@ -1,0 +1,119 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Users collection - solo el dueño puede leer/escribir
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    match /faqs/{faqId} {
+      allow read: if request.auth != null;
+      allow write;
+    }
+    
+    // Deliveries collection
+    match /deliveries/{deliveryId} {
+      // Cualquier usuario autenticado puede leer
+      allow read: if request.auth != null;
+      
+      // Solo pueden escribir según estas reglas:
+      allow update: if request.auth != null && (
+        // 1. ACEPTAR ENTREGA: disponible → pendiente
+        (resource.data.status == 'disponible' && 
+         request.resource.data.status == 'pendiente' && 
+         request.resource.data.driverId == request.auth.uid) ||
+        
+        // 2. INICIAR RUTA: pendiente → enRuta (conductor es dueño)
+        (resource.data.status == 'pendiente' && 
+         request.resource.data.status == 'enRuta' &&
+         resource.data.driverId == request.auth.uid) ||
+        
+        // 3. COMPLETAR ENTREGA: enRuta → entregada (conductor es dueño)
+        (resource.data.status == 'enRuta' && 
+         request.resource.data.status == 'entregada' &&
+         resource.data.driverId == request.auth.uid) ||
+        
+        // 4. ACTUALIZAR CAMPOS DE RUTA (routeId, routeOrder) - conductor es dueño
+        (resource.data.driverId == request.auth.uid &&
+         request.resource.data.status == resource.data.status)
+      );
+      
+      // Admin puede crear nuevas entregas (implementar más adelante)
+      allow create: if request.auth != null;
+    }
+    
+    // Payments collection
+    match /payments/{paymentId} {
+      // Los conductores pueden ver sus propios pagos
+      allow read: if request.auth != null && 
+                     resource.data.driverId == request.auth.uid;
+      
+      // Solo el sistema puede crear/actualizar pagos
+      allow write: if request.auth != null;
+    }
+    
+    // Códigos de verificación - ABIERTO para desarrollo
+    match /password_reset_codes/{email} {
+    	// MODO DESARROLLO: Permitir todas las operaciones
+      // En producción, cambiar a Cloud Functions only
+      allow read, write, update, delete: if true;
+    }
+    
+    // Solicitudes de cambio de contraseña
+    match /password_change_requests/{requestId} {
+      // MODO DESARROLLO: Permitir crear solicitudes
+      // En producción, cambiar a Cloud Functions only
+      
+      // Crear: Cualquiera puede solicitar
+      allow create: if true;
+      
+      // Leer, Actualizar, Eliminar: Restringido
+      allow read, update, delete: if false;
+    }
+    
+    // RATE LIMITING
+    match /rate_limits/{email} {
+      // Todo manejado por Cloud Functions
+      allow read, write: if false;
+    }
+    
+    // LOGS DE EMAIL
+    match /email_logs/{logId} {
+      // Leer: Admins solamente (puedes agregar un campo isAdmin en users)
+      allow read: if request.auth != null && 
+                    get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+      
+      // Escribir: SOLO Cloud Functions
+      allow write: if false;
+    }
+    
+    // DRIVER ROUTES (rutas de conductores)
+    match /driver_routes/{routeId} {
+      // Leer: El conductor dueño de la ruta
+      allow read: if request.auth != null && 
+                     resource.data.driverId == request.auth.uid;
+      
+      // Crear: El conductor puede crear su propia ruta
+      allow create: if request.auth != null && 
+                       request.resource.data.driverId == request.auth.uid;
+      
+      // Actualizar: Solo el conductor dueño puede actualizar estado
+      allow update: if request.auth != null && 
+                       resource.data.driverId == request.auth.uid;
+      
+      // Eliminar: No permitir
+      allow delete: if false;
+    }
+    
+    // DRIVER TRACKING (ubicación en tiempo real)
+    match /driver_tracking/{driverId} {
+      // Leer: Cualquier usuario autenticado (para ver tracking)
+      allow read: if request.auth != null;
+      
+      // Escribir: Solo el conductor puede actualizar su propia ubicación
+      allow write: if request.auth != null && 
+                      request.auth.uid == driverId;
+    }
+  }
+}

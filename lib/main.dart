@@ -1,0 +1,106 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:provider/provider.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
+import 'package:go_router/go_router.dart';
+import 'config/routes.dart';
+import 'config/app_theme.dart';
+import 'providers/auth_provider.dart';
+import 'providers/delivery_provider.dart';
+import 'providers/faq_provider.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Remover splash inmediatamente
+  FlutterNativeSplash.remove();
+
+  // Inicializar Firebase con timeout corto para no bloquear mucho
+  await _initializeFirebaseFast();
+
+  // Iniciar app
+  runApp(const QuickMessage());
+}
+
+// Inicialización rápida de Firebase (máximo 3 segundos)
+Future<void> _initializeFirebaseFast() async {
+  try {
+    debugPrint('🔥 Inicializando Firebase...');
+    await Firebase.initializeApp().timeout(
+      const Duration(seconds: 3),
+      onTimeout: () {
+        debugPrint('⚠️ Firebase timeout - continuando sin Firebase');
+        throw TimeoutException('Firebase timed out');
+      },
+    );
+    debugPrint('✅ Firebase listo');
+  } catch (e) {
+    debugPrint('⚠️ Firebase no disponible: ${e.toString().substring(0, 100)}');
+    // Continuar sin Firebase - los providers lo manejarán
+  }
+}
+
+class QuickMessage extends StatefulWidget {
+  const QuickMessage({super.key});
+
+  @override
+  State<QuickMessage> createState() => _QuickMessageState();
+}
+
+class _QuickMessageState extends State<QuickMessage> {
+  late final GoRouter _router;
+  bool _isRouterInitialized = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => DeliveryProvider()),
+        ChangeNotifierProvider(create: (_) => FaqProvider()),
+      ],
+      child: Builder(
+        builder: (context) {
+          // Inicializar el router aquí porque necesitamos el authProvider del context
+          if (!_isRouterInitialized) {
+            final authProvider = context.read<AuthProvider>();
+            _router = createAppRouter(authProvider);
+            _isRouterInitialized = true;
+          }
+
+          return ScreenUtilInit(
+            designSize: const Size(393, 852),
+            minTextAdapt: true,
+            splitScreenMode: true,
+            builder: (context, child) {
+              return MaterialApp.router(
+                title: 'Quick Message Collections D2D',
+                debugShowCheckedModeBanner: false,
+                theme: appTheme(),
+                routerConfig: _router,
+                builder: (context, child) {
+                  return GestureDetector(
+                    onTap: () {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    },
+                    child: child,
+                  );
+                },
+                localizationsDelegates: const [
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                supportedLocales: const [Locale('es', 'MX'), Locale('es')],
+                locale: const Locale('es', 'MX'),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}

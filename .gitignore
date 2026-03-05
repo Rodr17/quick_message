@@ -1,0 +1,137 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.metadata
+
+# Figma cache directory
+.figma_cache/
+!.figma_cache/README.md
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+.vscode/mcp.json
+.vscode/settings.json
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# ===================================
+# SEGURIDAD - ARCHIVOS SENSIBLES
+# ===================================
+
+# Variables de entorno
+.env
+.env.local
+.env.*.local
+
+# Credenciales de Firebase
+google-services.json.backup
+GoogleService-Info.plist.backup
+firebase-adminsdk*.json
+serviceAccountKey.json
+
+# Cloud Functions
+functions/node_modules/
+functions/.runtimeconfig.json
+functions/serviceAccountKey.json
+functions/lib/
+
+# Backups de configuración
+*.backup
+*.bak
+config.ini.backup
+
+# ===================================
+# LOGS Y TEMPORALES
+# ===================================
+
+# Logs de la app
+*.log
+logs/
+*.log.*
+
+# Temporales de emulador
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# ===================================
+# DESARROLLO LOCAL
+# ===================================
+
+# Configuración local del emulador
+.android/avd/*/snapshots/
+.android/avd/*/cache/
+
+# Archivos de prueba
+test_data/
+*.test.json
+
+# ===================================
+# DEPENDENCIAS Y BUILDS
+# ===================================
+
+# Node modules (si usas)
+node_modules/
+package-lock.json
+yarn.lock
+
+# Cache de pub
+.packages
+.flutter-plugins
+
+# ===================================
+# SISTEMA OPERATIVO
+# ===================================
+
+# macOS
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
