@@ -1,0 +1,13 @@
+// https://www.figma.com/design/Ii1oCgvcoDwRIYw28WYiD4/App-D2D?t=RMFd4yTykHL0E4T6-0
+{
+    "servers": {
+        "Figma": {
+            "url": "https://mcp.figma.com/mcp",
+            "type": "http",
+            "headers": {
+                "Authorization": "Bearer {token}"
+            }
+        }
+    },
+    "inputs": []
+}

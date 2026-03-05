@@ -1,0 +1,9 @@
+{
+    "chat.mcp.serverSampling": {
+        "quick_message/.vscode/mcp.json: Figma": {
+            "allowedModels": [
+                "copilot/claude-sonnet-4.5"
+            ]
+        }
+    }
+}
