@@ -18,19 +18,20 @@
             android:name="com.google.android.geo.API_KEY"
             android:value="AIzaSyCbFcqgxMwqlnqscFQT8rr2anj61i6X6tQ"/>
         
-        <!-- Deshabilitar servicios de Firebase que causan lentitud en debug mode -->
+        <!-- Servicios de Firebase habilitados en release.
+             En debug se desactivan via src/debug/AndroidManifest.xml -->
         <meta-data
             android:name="firebase_analytics_collection_enabled"
-            android:value="false" />
+            android:value="true" />
         <meta-data
             android:name="firebase_performance_collection_enabled"
-            android:value="false" />
+            android:value="true" />
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"
-            android:value="false" />
+            android:value="true" />
         <meta-data
             android:name="google_analytics_automatic_screen_reporting_enabled"
-            android:value="false" />
+            android:value="true" />
         
         <activity
             android:name=".MainActivity"

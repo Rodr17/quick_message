@@ -1,5 +1,8 @@
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
+import 'package:quick_message/screens/delivery/capture_photo_screen.dart' show CapturePhotoScreen;
+import '../screens/delivery/scan_qr_screen.dart' show ScanQrScreen;
+import '../screens/delivery/visit_result_screen.dart' show VisitResultScreen;
 import '../screens/login_screen.dart';
 import '../screens/auth/register/register_flow_screen.dart';
 import '../screens/auth/forgot_password/forgot_password_step1_screen.dart';
@@ -12,11 +15,13 @@ import '../screens/delivery/delivery_completion_screen.dart';
 import '../screens/delivery/delivery_details_screen.dart';
 import '../screens/profile/profile_screen.dart';
 import '../screens/payments/payment_history_screen.dart';
-import '../screens/debtor/debtor_screen.dart';
 import '../screens/alerts/alerts_screen.dart';
 import '../screens/menu/menu_screen.dart';
 import '../screens/help/help_support_screen.dart';
+import '../screens/profile/terms_view_screen.dart';
+import '../screens/profile/bank_card_screen.dart';
 import '../providers/auth_provider.dart';
+import '../services/analytics_service.dart';
 
 // Para acceder al BuildContext desde el router
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -26,6 +31,7 @@ GoRouter createAppRouter(AuthProvider authProvider) {
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/',
     refreshListenable: authProvider,
+    observers: [AnalyticsService.instance.observer],
     redirect: (BuildContext context, GoRouterState state) {
       final isAuthenticated = authProvider.isAuthenticated;
       final currentPath = state.matchedLocation;
@@ -71,6 +77,9 @@ GoRouter createAppRouter(AuthProvider authProvider) {
           return DeliveryDetailsScreen(deliveryId: deliveryId);
         },
       ),
+      GoRoute(path: '/scan-qr', name: 'scan-qr', builder: (context, state) => const ScanQrScreen()),
+      GoRoute(path: '/capture-photo', name: 'capture-photo', builder: (context, state) => const CapturePhotoScreen()),
+      GoRoute(path: '/visit-result', name: 'visit-result', builder: (context, state) => const VisitResultScreen()),
       GoRoute(
         path: '/delivery/:id/active',
         name: 'active-delivery',
@@ -93,10 +102,11 @@ GoRouter createAppRouter(AuthProvider authProvider) {
         name: 'payments-history',
         builder: (context, state) => const PaymentHistoryScreen(),
       ),
-      GoRoute(path: '/debtor', name: 'debtor', builder: (context, state) => const DebtorScreen()),
       GoRoute(path: '/alerts', name: 'alerts', builder: (context, state) => const AlertsScreen()),
       GoRoute(path: '/menu', name: 'menu', builder: (context, state) => const MenuScreen()),
       GoRoute(path: '/help-support', name: 'help-support', builder: (context, state) => const HelpSupportScreen()),
+      GoRoute(path: '/terms', name: 'terms', builder: (context, state) => const TermsViewScreen()),
+      GoRoute(path: '/bank-card', name: 'bank-card', builder: (context, state) => const BankCardScreen()),
     ],
   );
 }

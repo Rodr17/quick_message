@@ -52,6 +52,9 @@ class _Step5TermsState extends State<Step5Terms> {
       widget.onFinish({'signatureFile': file});
     } catch (e) {
       setState(() => _isProcessing = false);
+
+      if (!mounted) return;
+      
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
     }
   }

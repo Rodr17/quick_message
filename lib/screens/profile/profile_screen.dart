@@ -10,6 +10,7 @@ import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/storage_service.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -20,19 +21,41 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   File? _avatarImage;
+  bool _isUploadingAvatar = false;
 
   Future<void> _pickImage(ImageSource source) async {
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(source: source, maxWidth: 800, maxHeight: 800, imageQuality: 85);
 
-      if (pickedFile != null) {
-        setState(() {
-          _avatarImage = File(pickedFile.path);
-        });
-      }
+      if (pickedFile == null || !mounted) return;
+
+      setState(() {
+        _avatarImage = File(pickedFile.path);
+        _isUploadingAvatar = true;
+      });
+
+      final authProvider = context.read<AuthProvider>();
+      final uid = authProvider.firebaseUser?.uid;
+      if (uid == null) return;
+
+      final storageService = StorageService();
+      final avatarUrl = await storageService.uploadAvatar(_avatarImage!, uid);
+
+      await authProvider.updateUserProfile({'avatarUrl': avatarUrl});
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Foto de perfil actualizada'), backgroundColor: AppColors.primaryGreen),
+      );
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al seleccionar imagen: $e')));
+      if (!mounted) return;
+      setState(() => _avatarImage = null);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error al actualizar la foto: $e'), backgroundColor: AppColors.errorRed));
+    } finally {
+      if (mounted) setState(() => _isUploadingAvatar = false);
     }
   }
 
@@ -72,9 +95,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     children: [
                       CircleAvatar(
                         radius: 50.r,
-                        backgroundImage: user?.avatarUrl != null ? NetworkImage(user!.avatarUrl!) : null,
+                        backgroundImage: _avatarImage != null
+                            ? FileImage(_avatarImage!) as ImageProvider
+                            : user?.avatarUrl != null
+                            ? NetworkImage(user!.avatarUrl!)
+                            : null,
                         backgroundColor: const Color(0xFFD9D9D9),
-                        child: user?.avatarUrl == null ? Icon(Icons.person, color: Colors.white, size: 50.sp) : null,
+                        child: _isUploadingAvatar
+                            ? const CircularProgressIndicator(color: Colors.white, strokeWidth: 2)
+                            : (_avatarImage == null && user?.avatarUrl == null)
+                            ? Icon(Icons.person, color: Colors.white, size: 50.sp)
+                            : null,
                       ),
 
                       Positioned(
@@ -144,8 +175,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             'Recibir notificaciones',
                             isSelectedNotify,
                             (value) {
-                              
-                              setState(() {isSelectedNotify = !value;});
+                              setState(() {
+                                isSelectedNotify = !value;
+                              });
                             },
                           ),
                           SizedBox(height: AppSpacing.md),
@@ -228,11 +260,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                           SizedBox(height: 10.h),
 
-                          _buildInfoItem(
+                          _buildActionItem(
                             context,
                             'Tarjeta',
-                            '-',
                             Image.asset(_getIconPath('Tarjeta'), width: 20.w, height: 20.h),
+                            () {
+                              context.pushNamed('bank-card');
+                            },
                           ),
 
                           SizedBox(height: AppSpacing.md),
@@ -289,7 +323,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   'Términos y Condiciones',
                                   Image.asset(_getIconPath('Términos y Condiciones'), width: 20.w, height: 20.h),
                                   () {
-                                    // Acción al tocar Términos y Condiciones
+                                    context.pushNamed('terms');
                                   },
                                 ),
                               ],

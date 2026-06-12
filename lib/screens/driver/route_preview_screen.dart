@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
@@ -103,7 +104,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     }
   }
 
-  Future<void> _drawRoutePolylines(currentPosition, List<Delivery> deliveries) async {
+  Future<void> _drawRoutePolylines(Position currentPosition, List<Delivery> deliveries) async {
     final polylines = <Polyline>{};
     final allPoints = <LatLng>[];
 
@@ -245,7 +246,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, 4)),
+                  BoxShadow(color: Colors.black.withValues(alpha: .1), blurRadius: 10, offset: const Offset(0, 4)),
                 ],
               ),
               child: Column(
@@ -304,7 +305,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, -4)),
+                  BoxShadow(color: Colors.black.withValues(alpha: .1), blurRadius: 10, offset: const Offset(0, -4)),
                 ],
               ),
               child: ElevatedButton(
@@ -348,7 +349,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
   Widget _buildInfoItem({required IconData icon, required String label, required String value, required Color color}) {
     return Container(
       padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: color.withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
       child: Column(
         children: [
           Icon(icon, color: color, size: 20),

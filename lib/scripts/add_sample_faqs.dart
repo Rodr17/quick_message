@@ -3,6 +3,7 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 void main() async {
   // Inicializar Firebase
@@ -84,13 +85,13 @@ void main() async {
     },
   ];
 
-  print('🔄 Agregando preguntas frecuentes a Firestore...');
+  debugPrint('🔄 Agregando preguntas frecuentes a Firestore...');
 
   for (var faq in sampleFaqs) {
     await faqsCollection.add(faq);
-    print('✅ Agregada: ${faq['question']}');
+    debugPrint('✅ Agregada: ${faq['question']}');
   }
 
-  print('\n✨ ¡Todas las preguntas frecuentes han sido agregadas exitosamente!');
-  print('📊 Total: ${sampleFaqs.length} preguntas');
+  debugPrint('✨ ¡Todas las preguntas frecuentes han sido agregadas exitosamente!');
+  debugPrint('📊 Total: ${sampleFaqs.length} preguntas');
 }

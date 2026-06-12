@@ -12,6 +12,7 @@ ThemeData appTheme() {
     // ========== CONFIGURACIÓN GENERAL ==========
     useMaterial3: true,
     fontFamily: AppTextStyles.primaryFont,
+    fontFamilyFallback: [AppTextStyles.secondaryFont],
 
     // ========== COLOR SCHEME ==========
     colorScheme: ColorScheme.fromSeed(
@@ -61,7 +62,7 @@ ThemeData appTheme() {
       hintStyle: AppTextStyles.inputHint,
       labelStyle: AppTextStyles.inputLabel,
       errorStyle: AppTextStyles.inputError,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 15),
+      contentPadding: EdgeInsets.all(AppSpacing.md),
       border: OutlineInputBorder(
         borderRadius: AppSpacing.inputBorderRadius,
         borderSide: BorderSide(color: AppColors.borderGray, width: AppSpacing.borderWidthThin),

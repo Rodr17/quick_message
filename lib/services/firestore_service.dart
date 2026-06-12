@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/delivery.dart';
 import '../models/payment.dart';
+import 'analytics_service.dart';
 
 class FirestoreService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -37,6 +38,19 @@ class FirestoreService {
         .map((snapshot) => snapshot.docs.map((doc) => Delivery.fromFirestore(doc)).toList());
   }
 
+  // Get ALL driver deliveries regardless of status (for history screen)
+  Stream<List<Delivery>> getAllDriverDeliveries(String driverId) {
+    return _firestore.collection('deliveries').where('driverId', isEqualTo: driverId).snapshots().map((snapshot) {
+      final deliveries = snapshot.docs.map((doc) => Delivery.fromFirestore(doc)).toList();
+      deliveries.sort((a, b) {
+        final dateA = a.completedAt ?? a.createdAt;
+        final dateB = b.completedAt ?? b.createdAt;
+        return dateB.compareTo(dateA);
+      });
+      return deliveries;
+    });
+  }
+
   // Assign delivery to driver (deprecated - usar acceptDelivery en DeliveryProvider)
   Future<void> assignDelivery(String deliveryId, String driverId) async {
     try {
@@ -52,23 +66,16 @@ class FirestoreService {
 
   // Complete delivery
   Future<void> completeDelivery(String deliveryId, DeliveryCompletion completion) async {
+    final trace = await AnalyticsService.instance.startTrace('complete_delivery');
     try {
       await _firestore.collection('deliveries').doc(deliveryId).update({
         'status': DeliveryStatus.entregada.name,
         'completedAt': FieldValue.serverTimestamp(),
         'completion': completion.toMap(),
       });
-
-      // Create payment record
-      final delivery = await getDelivery(deliveryId);
-      if (delivery != null && delivery.driverId != null) {
-        await createPayment(
-          deliveryId: deliveryId,
-          driverId: delivery.driverId!,
-          amount: 100.0, // Placeholder amount
-        );
-      }
+      await trace?.stop();
     } catch (e) {
+      await trace?.stop();
       throw Exception('Error al completar la entrega: $e');
     }
   }
@@ -113,17 +120,26 @@ class FirestoreService {
   // ==================== PAYMENTS ====================
 
   // Create payment record
-  Future<void> createPayment({required String deliveryId, required String driverId, required double amount}) async {
+  Future<void> createPayment({
+    required String deliveryId,
+    required String driverId,
+    required double amount,
+    required DeliveryType deliveryType,
+  }) async {
+    final trace = await AnalyticsService.instance.startTrace('create_payment');
     try {
       await _firestore.collection('payments').add({
         'deliveryId': deliveryId,
         'driverId': driverId,
         'amount': amount,
+        'deliveryType': deliveryType.name,
         'status': PaymentStatus.pending.name,
         'createdAt': FieldValue.serverTimestamp(),
         'paidAt': null,
       });
+      await trace?.stop();
     } catch (e) {
+      await trace?.stop();
       throw Exception('Error al crear el registro de pago: $e');
     }
   }

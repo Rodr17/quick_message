@@ -67,6 +67,8 @@ class _Step3DocumentsState extends State<Step3Documents> {
         setState(() => _documents[key] = File(pickedFile.path));
       }
     } catch (e) {
+      if (!mounted) return;
+      
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
     }
   }

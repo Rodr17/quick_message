@@ -3,10 +3,12 @@ import 'package:geolocator/geolocator.dart';
 import 'dart:async';
 import '../models/delivery.dart';
 import '../models/driver_route.dart';
+import '../models/payment.dart';
 import '../services/firestore_service.dart';
 import '../services/location_service.dart';
 import '../services/route_optimization_service.dart';
 import '../services/tracking_service.dart';
+import '../services/analytics_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class DeliveryProvider extends ChangeNotifier {
@@ -20,6 +22,8 @@ class DeliveryProvider extends ChangeNotifier {
   List<Delivery> _assignedDeliveries = [];
   List<Delivery> _completedDeliveries = [];
   List<Delivery> _pendingDeliveries = []; // Entregas aceptadas pero no entregadas
+  List<Delivery> _allDriverDeliveries = [];
+  List<Payment> _driverPayments = [];
   Delivery? _selectedDelivery;
   Position? _currentPosition;
   DriverRoute? _activeRoute; // Ruta activa del conductor
@@ -33,6 +37,8 @@ class DeliveryProvider extends ChangeNotifier {
   List<Delivery> get assignedDeliveries => _assignedDeliveries;
   List<Delivery> get completedDeliveries => _completedDeliveries;
   List<Delivery> get pendingDeliveries => _pendingDeliveries;
+  List<Delivery> get allDriverDeliveries => _allDriverDeliveries;
+  List<Payment> get driverPayments => _driverPayments;
   Delivery? get selectedDelivery => _selectedDelivery;
   Position? get currentPosition => _currentPosition;
   DriverRoute? get activeRoute => _activeRoute;
@@ -80,6 +86,38 @@ class DeliveryProvider extends ChangeNotifier {
           },
           onError: (error) {
             _errorMessage = 'Error al cargar entregas completadas: $error';
+            notifyListeners();
+          },
+        );
+  }
+
+  // Listen to driver's payment records
+  void listenToDriverPayments(String driverId) {
+    _firestoreService
+        .getDriverPayments(driverId)
+        .listen(
+          (payments) {
+            _driverPayments = payments;
+            notifyListeners();
+          },
+          onError: (error) {
+            _errorMessage = 'Error al cargar pagos: $error';
+            notifyListeners();
+          },
+        );
+  }
+
+  // Listen to ALL driver deliveries (for history screen)
+  void listenToAllDriverDeliveries(String driverId) {
+    _firestoreService
+        .getAllDriverDeliveries(driverId)
+        .listen(
+          (deliveries) {
+            _allDriverDeliveries = deliveries;
+            notifyListeners();
+          },
+          onError: (error) {
+            _errorMessage = 'Error al cargar historial de entregas: $error';
             notifyListeners();
           },
         );
@@ -139,7 +177,41 @@ class DeliveryProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Buscar la entrega en las listas activas antes de completarla
+      Delivery? delivery;
+      for (final d in [..._pendingDeliveries, ..._assignedDeliveries]) {
+        if (d.id == deliveryId) {
+          delivery = d;
+          break;
+        }
+      }
+
       await _firestoreService.completeDelivery(deliveryId, completion);
+
+      // Evento Analytics
+      AnalyticsService.instance.logDeliveryCompleted(
+        deliveryId: deliveryId,
+        deliveryType: delivery?.deliveryType.name ?? 'unknown',
+        amount: delivery?.payment ?? 0,
+        hasPhoto: completion.photoEvidenceUrl != null,
+        hasSignature: completion.visitResult != null,
+        hasQr: completion.qrScanned != null,
+      );
+
+      // Fire-and-forget: crear registro de pago sin bloquear la navegación
+      if (delivery != null && delivery.driverId != null) {
+        _firestoreService
+            .createPayment(
+              deliveryId: deliveryId,
+              driverId: delivery.driverId!,
+              amount: delivery.payment,
+              deliveryType: delivery.deliveryType,
+            )
+            .catchError((e) {
+              debugPrint('Error al crear registro de pago: $e');
+            });
+      }
+
       _isLoading = false;
       _selectedDelivery = null;
       notifyListeners();
@@ -190,6 +262,16 @@ class DeliveryProvider extends ChangeNotifier {
         'acceptedAt': FieldValue.serverTimestamp(),
       });
 
+      AnalyticsService.instance.logDeliveryAccepted(
+        deliveryId: deliveryId,
+        deliveryType:
+            ([
+              ..._availableDeliveries,
+              ..._pendingDeliveries,
+            ].where((d) => d.id == deliveryId).firstOrNull)?.deliveryType.name ??
+            'unknown',
+      );
+
       _isLoading = false;
       notifyListeners();
       return true;
@@ -203,11 +285,11 @@ class DeliveryProvider extends ChangeNotifier {
 
   // Obtener entregas pendientes del conductor (aceptadas pero no entregadas)
   void listenToPendingDeliveries(String driverId) {
-    print('🔍 DEBUG: Iniciando listener para driverId: $driverId');
+    debugPrint('🔍 DEBUG: Iniciando listener para driverId: $driverId');
 
     // Si ya hay un listener para este mismo conductor, no crear otro
     if (_currentDriverId == driverId && _pendingDeliveriesSubscription != null) {
-      print('⚠️ Ya existe un listener activo para este conductor');
+      debugPrint('⚠️ Ya existe un listener activo para este conductor');
       return;
     }
 
@@ -222,23 +304,25 @@ class DeliveryProvider extends ChangeNotifier {
         .snapshots()
         .listen(
           (snapshot) {
-            print('🔍 DEBUG: Recibido snapshot con ${snapshot.docs.length} documentos');
+            debugPrint('🔍 DEBUG: Recibido snapshot con ${snapshot.docs.length} documentos');
 
             for (var doc in snapshot.docs) {
               final data = doc.data();
-              print('📦 Entrega: ${doc.id}');
-              print('  - status: ${data['status']}');
-              print('  - driverId: ${data['driverId']}');
-              print('  - debtorName: ${data['debtorName']}');
+              debugPrint('📦 Entrega: ${doc.id}');
+              debugPrint('  - status: ${data['status']}');
+              debugPrint('  - driverId: ${data['driverId']}');
+              debugPrint('  - debtorName: ${data['debtorName']}');
             }
 
             _pendingDeliveries = snapshot.docs.map((doc) => Delivery.fromFirestore(doc)).toList();
 
-            print('✅ Total entregas pendientes cargadas: ${_pendingDeliveries.length}');
+            debugPrint('✅ Total entregas pendientes cargadas: ${_pendingDeliveries.length}');
 
             // Ordenar por proximidad a la ubicación actual
             if (_currentPosition != null) {
-              print('📍 Ordenando por proximidad desde: ${_currentPosition!.latitude}, ${_currentPosition!.longitude}');
+              debugPrint(
+                '📍 Ordenando por proximidad desde: ${_currentPosition!.latitude}, ${_currentPosition!.longitude}',
+              );
               _pendingDeliveries.sort((a, b) {
                 final distA = _locationService.calculateDistance(
                   _currentPosition!.latitude,
@@ -255,13 +339,13 @@ class DeliveryProvider extends ChangeNotifier {
                 return distA.compareTo(distB);
               });
             } else {
-              print('⚠️ No hay ubicación actual para ordenar');
+              debugPrint('⚠️ No hay ubicación actual para ordenar');
             }
 
             notifyListeners();
           },
           onError: (error) {
-            print('❌ ERROR al cargar entregas pendientes: $error');
+            debugPrint('❌ ERROR al cargar entregas pendientes: $error');
             _errorMessage = 'Error al cargar entregas pendientes: $error';
             notifyListeners();
           },
@@ -284,11 +368,11 @@ class DeliveryProvider extends ChangeNotifier {
         throw Exception('No se pudo obtener la ubicación actual');
       }
 
-      // Obtener entregas pendientes
+      // Obtener entregas pendientes (incluye enRuta por si hubo un intento previo)
       final pendingSnapshot = await _firestore
           .collection('deliveries')
           .where('driverId', isEqualTo: driverId)
-          .where('status', isEqualTo: DeliveryStatus.pendiente.name)
+          .where('status', whereIn: [DeliveryStatus.pendiente.name, DeliveryStatus.enRuta.name])
           .get();
 
       final pendingDeliveries = pendingSnapshot.docs.map((doc) => Delivery.fromFirestore(doc)).toList();
@@ -300,8 +384,10 @@ class DeliveryProvider extends ChangeNotifier {
         return null;
       }
 
-      // Optimizar ruta con prioridades
-      final optimizedDeliveries = _routeOptimizationService.optimizeRouteWithPriority(
+      // Optimizar ruta: vecino más cercano puro desde la posición actual.
+      // No se agrupa por prioridad para que el orden coincida con la planificación
+      // mostrada en el mapa preview (que también es por proximidad).
+      final optimizedDeliveries = _routeOptimizationService.optimizeRoute(
         startLat: _currentPosition!.latitude,
         startLon: _currentPosition!.longitude,
         deliveries: pendingDeliveries,
@@ -382,6 +468,8 @@ class DeliveryProvider extends ChangeNotifier {
 
       // Iniciar tracking en tiempo real
       await _trackingService.startTracking(driverId: driverId, routeId: routeId);
+
+      AnalyticsService.instance.logRouteStarted(deliveryId: routeId);
 
       // Cargar ruta activa
       final updatedRouteDoc = await _firestore.collection('driver_routes').doc(routeId).get();

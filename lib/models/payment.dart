@@ -1,6 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-enum PaymentStatus { pending, paid, rejected }
+enum PaymentStatus {
+  pending,
+  paid,
+  rejected;
+
+  String get label => switch (this) {
+    PaymentStatus.pending => 'Pendiente',
+    PaymentStatus.paid => 'Pagado',
+    PaymentStatus.rejected => 'Rechazado',
+  };
+}
 
 class Payment {
   final String id;
@@ -23,13 +33,17 @@ class Payment {
 
   factory Payment.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
+    
     return Payment(
       id: doc.id,
       deliveryId: data['deliveryId'] ?? '',
       driverId: data['driverId'] ?? '',
       amount: (data['amount'] ?? 0).toDouble(),
-      status: PaymentStatus.values.firstWhere((e) => e.name == data['status'], orElse: () => PaymentStatus.pending),
-      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      status: PaymentStatus.values.firstWhere(
+        (e) => e.name == (data['status'] as String?)?.toLowerCase(),
+        orElse: () => PaymentStatus.pending,
+      ),
+      createdAt: data['createdAt'] != null ? (data['createdAt'] as Timestamp).toDate() : DateTime.now(),
       paidAt: data['paidAt'] != null ? (data['paidAt'] as Timestamp).toDate() : null,
     );
   }

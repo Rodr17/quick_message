@@ -38,7 +38,7 @@ class _MenuScreenState extends State<MenuScreen> {
       // Escuchar entregas pendientes del conductor
       if (authProvider.firebaseUser != null) {
         final driverId = authProvider.firebaseUser!.uid;
-        print('🔍 MenuScreen: Iniciando listener para driverId: $driverId');
+        debugPrint('🔍 MenuScreen: Iniciando listener para driverId: $driverId');
         deliveryProvider.listenToPendingDeliveries(driverId);
         deliveryProvider.getCurrentLocation();
       }
@@ -80,7 +80,7 @@ class _MenuScreenState extends State<MenuScreen> {
     // Entregas disponibles (con filtro de prioridad y distancia máxima de 5 km)
     final filteredDeliveries = _getFilteredDeliveries(deliveryProvider.availableDeliveries, deliveryProvider);
 
-    print('🔍 MenuScreen BUILD: ${pendingDeliveries.length} pendientes, ${filteredDeliveries.length} disponibles');
+    debugPrint('🔍 MenuScreen BUILD: ${pendingDeliveries.length} pendientes, ${filteredDeliveries.length} disponibles');
 
     return Scaffold(
       backgroundColor: AppColors.backgroundWhite,
@@ -411,7 +411,7 @@ class _MenuScreenState extends State<MenuScreen> {
                     borderRadius: BorderRadius.circular(9999.r),
                   ),
                   child: Text(
-                    delivery.documentType,
+                    delivery.deliveryType.label,
                     style: AppTextStyles.badge.copyWith(color: const Color(0xFF737373)),
                   ),
                 ),
@@ -460,24 +460,24 @@ class _MenuScreenState extends State<MenuScreen> {
                         authProvider.firebaseUser!.uid,
                       );
 
-                      if (context.mounted) {
-                        if (success) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Entrega aceptada correctamente'),
-                              backgroundColor: AppColors.primaryGreen,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('No se pudo aceptar la entrega'),
-                              backgroundColor: AppColors.errorRed,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
+                      if (!mounted) return;
+
+                      if (success) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Entrega aceptada correctamente'),
+                            backgroundColor: AppColors.primaryGreen,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('No se pudo aceptar la entrega'),
+                            backgroundColor: AppColors.errorRed,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
                       }
                     }
                   }
@@ -606,7 +606,7 @@ class _MenuScreenState extends State<MenuScreen> {
         }
       }
     } catch (e) {
-      print('❌ Error calculando distancia para ${delivery.id}: $e');
+      debugPrint('❌ Error calculando distancia para ${delivery.id}: $e');
       // Usar distancia en línea recta como fallback
       final straightDistance = Geolocator.distanceBetween(
         currentPosition.latitude,

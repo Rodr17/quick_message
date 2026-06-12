@@ -43,6 +43,8 @@ class _Step2ProfileState extends State<Step2Profile> {
         });
       }
     } catch (e) {
+      if (!mounted) return;
+      
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al seleccionar imagen: $e')));
     }
   }
@@ -261,9 +263,7 @@ class _Step2ProfileState extends State<Step2Profile> {
         Padding(
           padding: AppSpacing.pagePadding,
           child: Column(
-            children: [
-              GradientButton(text: 'Continuar', onPressed: _handleNext),
-            ],
+            children: [GradientButton(text: 'Continuar', onPressed: _handleNext)],
           ),
         ),
       ],
@@ -321,7 +321,7 @@ class _Step2ProfileState extends State<Step2Profile> {
                   title: Text('Seleccionar de galería', style: AppTextStyles.bodyLarge.copyWith(fontFamily: 'Inter')),
                   onTap: () {
                     context.pop();
-                    
+
                     _pickImage(ImageSource.gallery);
                   },
                 ),

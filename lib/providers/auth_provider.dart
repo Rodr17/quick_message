@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/user.dart';
 import '../services/auth_service.dart';
+import '../services/analytics_service.dart';
 
 class AuthProvider extends ChangeNotifier {
   final AuthService _authService = AuthService();
@@ -51,6 +52,7 @@ class AuthProvider extends ChangeNotifier {
   Future<void> _loadUserData(String userId) async {
     try {
       _appUser = await _authService.getUserDocument(userId);
+      AnalyticsService.instance.setUserId(userId);
       notifyListeners();
     } catch (e) {
       _errorMessage = e.toString();
@@ -67,6 +69,7 @@ class AuthProvider extends ChangeNotifier {
       await _authService.signInWithEmailPassword(email, password);
       _isLoading = false;
       notifyListeners();
+      AnalyticsService.instance.logLogin(method: 'email');
       return true;
     } catch (e) {
       _isLoading = false;
@@ -86,6 +89,7 @@ class AuthProvider extends ChangeNotifier {
       _firebaseUser = credential.user;
       _isLoading = false;
       notifyListeners();
+      AnalyticsService.instance.logSignUp(method: 'email');
       return true;
     } catch (e) {
       _isLoading = false;
@@ -144,6 +148,7 @@ class AuthProvider extends ChangeNotifier {
       await _authService.sendPasswordResetEmail(email);
       _isLoading = false;
       notifyListeners();
+      AnalyticsService.instance.logPasswordReset();
       return true;
     } catch (e) {
       _isLoading = false;
@@ -154,6 +159,8 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    AnalyticsService.instance.logLogout();
+    AnalyticsService.instance.setUserId(null);
     await _authService.signOut();
     _appUser = null;
     _firebaseUser = null;

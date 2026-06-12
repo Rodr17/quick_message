@@ -1,25 +1,30 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'package:go_router/go_router.dart';
 import 'config/routes.dart';
 import 'config/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/delivery_provider.dart';
 import 'providers/faq_provider.dart';
+import 'services/analytics_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Remover splash inmediatamente
-  FlutterNativeSplash.remove();
-
   // Inicializar Firebase con timeout corto para no bloquear mucho
   await _initializeFirebaseFast();
+
+  // Inicializar Analytics y Performance
+  AnalyticsService.instance.init();
+
+  // Capturar errores con Crashlytics
+  await _initializeCrashlytics();
 
   // Iniciar app
   runApp(const QuickMessage());
@@ -40,6 +45,23 @@ Future<void> _initializeFirebaseFast() async {
   } catch (e) {
     debugPrint('⚠️ Firebase no disponible: ${e.toString().substring(0, 100)}');
     // Continuar sin Firebase - los providers lo manejarán
+  }
+}
+
+// Configurar Crashlytics para capturar errores no manejados
+Future<void> _initializeCrashlytics() async {
+  try {
+    // Errores fatales de Flutter (widgets, rendering, etc.)
+    FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+
+    // Errores asíncronos no capturados por Flutter
+    PlatformDispatcher.instance.onError = (error, stack) {
+      FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+      return true;
+    };
+    debugPrint('🔴 Crashlytics configurado');
+  } catch (e) {
+    debugPrint('⚠️ Crashlytics no disponible: $e');
   }
 }
 

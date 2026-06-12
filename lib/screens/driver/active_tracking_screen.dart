@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:google_navigation_flutter/google_navigation_flutter.dart';
+import 'package:quick_message/config/app_spacing.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../providers/delivery_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
 import '../../models/driver_route.dart';
+import '../../services/analytics_service.dart';
+import '../delivery/delivery_details_screen.dart';
 
 class ActiveTrackingScreen extends StatefulWidget {
   final String routeId;
@@ -21,15 +25,23 @@ class ActiveTrackingScreen extends StatefulWidget {
 }
 
 class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
-  GoogleMapController? _mapController;
-  Set<Marker> _markers = {};
-  Set<Polyline> _polylines = {};
-  StreamSubscription<DocumentSnapshot>? _locationSubscription;
   DriverRoute? _activeRoute;
   Delivery? _currentDelivery;
-  Position? _lastKnownPosition;
-  bool _isRouteStarted = false;
+  bool _isInitialized = false;
   bool _isCompletingDelivery = false;
+  String? _errorMessage;
+
+  // ── Simulador de ruta (sólo en debug) ───────────────────────────────────
+  bool _isSimulating = false;
+  double _simSpeed = 5.0;
+
+  // ── Proximidad al destino ──────────────────────────────────────────────────
+  bool _isNearDestination = false;
+  StreamSubscription<RemainingTimeOrDistanceChangedEvent>? _distanceSub;
+
+  // ── Control de limpieza del SDK ───────────────────────────────────────────
+  bool _navigatorCleaned = false;
+  bool _isTransitioning = false;
 
   @override
   void initState() {
@@ -40,521 +52,589 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
   }
 
   Future<void> _initializeRoute() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final deliveryProvider = Provider.of<DeliveryProvider>(context, listen: false);
+    final authProvider = context.read<AuthProvider>();
+    final deliveryProvider = context.read<DeliveryProvider>();
     final driverId = authProvider.firebaseUser!.uid;
 
-    // Cargar ruta desde Firestore
-    final routeDoc = await FirebaseFirestore.instance.collection('driver_routes').doc(widget.routeId).get();
+    try {
+      // 1. Cargar ruta desde Firestore
+      final routeDoc = await FirebaseFirestore.instance.collection('driver_routes').doc(widget.routeId).get();
 
-    if (!routeDoc.exists) {
-      if (mounted) {
-        Navigator.pop(context);
+      if (!routeDoc.exists || !mounted) {
+        if (mounted) Navigator.pop(context);
+        return;
       }
-      return;
-    }
 
-    final route = DriverRoute.fromFirestore(routeDoc);
+      final route = DriverRoute.fromFirestore(routeDoc);
 
-    // Cargar entregas de la ruta
-    final deliveryDocs = await Future.wait(
-      route.deliveryIds.map((id) => FirebaseFirestore.instance.collection('deliveries').doc(id).get()),
-    );
+      // 2. Cargar entregas preservando el orden optimizado
+      final deliveryDocs = await Future.wait(
+        route.deliveryIds.map((id) => FirebaseFirestore.instance.collection('deliveries').doc(id).get()),
+      );
+      final deliveryMap = {for (final doc in deliveryDocs.where((d) => d.exists)) doc.id: doc};
+      final allDeliveries = route.deliveryIds
+          .where((id) => deliveryMap.containsKey(id))
+          .map((id) => Delivery.fromFirestore(deliveryMap[id]!))
+          .toList();
 
-    final deliveries = deliveryDocs.where((doc) => doc.exists).map((doc) => Delivery.fromFirestore(doc)).toList();
+      // Solo las pendientes/en ruta (no entregadas aún)
+      final pendingDeliveries = allDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
 
-    // Ordenar por routeOrder
-    deliveries.sort((a, b) => (a.routeOrder ?? 0).compareTo(b.routeOrder ?? 0));
+      if (pendingDeliveries.isEmpty) {
+        if (mounted) Navigator.pop(context);
+        return;
+      }
 
-    setState(() {
-      _activeRoute = route.copyWith(deliveries: deliveries);
-      _currentDelivery = _activeRoute!.getNextDelivery();
-    });
+      // 3. Mostrar ToS de Navigation SDK si no ha sido aceptado aún
+      if (!await GoogleMapsNavigator.areTermsAccepted()) {
+        if (!mounted) return;
+        final accepted = await GoogleMapsNavigator.showTermsAndConditionsDialog(
+          'Quick Message D2D',
+          'Condiciones de Servicio - Navegación',
+        );
+        if (!accepted) {
+          if (mounted) {
+            setState(() => _errorMessage = 'Debes aceptar las condiciones de servicio para usar la navegación.');
+          }
+          return;
+        }
+      }
 
-    // Iniciar ruta y tracking
-    final success = await deliveryProvider.startRoute(widget.routeId, driverId);
+      // 4. Inicializar sesión de navegación (Navigation SDK)
+      await GoogleMapsNavigator.initializeNavigationSession();
 
-    if (success) {
-      setState(() {
-        _isRouteStarted = true;
-      });
-
-      // Escuchar ubicación del conductor
-      _listenToDriverLocation(driverId);
-
-      // Dibujar ruta inicial
-      _updateMapWithRoute();
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(deliveryProvider.errorMessage ?? 'Error al iniciar ruta'),
-            backgroundColor: AppColors.errorRed,
+      // 5. Configurar todas las paradas de entrega como waypoints
+      final routeStatus = await GoogleMapsNavigator.setDestinations(
+        Destinations(
+          waypoints: pendingDeliveries
+              .map(
+                (d) => NavigationWaypoint.withLatLngTarget(
+                  title: d.debtorName,
+                  target: LatLng(latitude: d.latitude, longitude: d.longitude),
+                ),
+              )
+              .toList(),
+          displayOptions: NavigationDisplayOptions(
+            showStopSigns: true,
+            showTrafficLights: true,
+            showDestinationMarkers: true,
           ),
+          routingOptions: RoutingOptions(travelMode: NavigationTravelMode.driving, avoidFerries: true),
+        ),
+      );
+
+      if (routeStatus != NavigationRouteStatus.statusOk) {
+        throw Exception(
+          'No se pudo calcular la ruta (código: $routeStatus). '
+          'Verifica tu conexión y que el API key tenga Navigation SDK habilitado.',
         );
       }
-    }
-  }
 
-  void _listenToDriverLocation(String driverId) {
-    final deliveryProvider = Provider.of<DeliveryProvider>(context, listen: false);
+      // 6. Iniciar guía de giro a giro
+      await GoogleMapsNavigator.startGuidance();
 
-    _locationSubscription = deliveryProvider.getDriverLocationStream(driverId).listen((snapshot) {
-      if (!snapshot.exists) return;
-
-      final data = snapshot.data() as Map<String, dynamic>;
-      final position = Position(
-        latitude: data['latitude'],
-        longitude: data['longitude'],
-        timestamp: DateTime.now(),
-        accuracy: 0,
-        altitude: 0,
-        altitudeAccuracy: 0,
-        heading: data['heading'] ?? 0,
-        headingAccuracy: 0,
-        speed: data['speed'] ?? 0,
-        speedAccuracy: 0,
+      // 7. Iniciar tracking en Firebase
+      await deliveryProvider.startRoute(widget.routeId, driverId);
+      AnalyticsService.instance.logDeliveryStarted(
+        deliveryId: widget.routeId,
+        deliveryType: pendingDeliveries.isNotEmpty ? pendingDeliveries.first.deliveryType.name : 'unknown',
       );
 
+      // 8. Escuchar llegadas a cada parada
+      GoogleMapsNavigator.setOnArrivalListener(_onArrival);
+
+      // 9. Escuchar distancia restante del SDK para detectar proximidad (50 m)
+      _distanceSub = GoogleMapsNavigator.setOnRemainingTimeOrDistanceChangedListener(
+        _onRemainingDistanceChanged,
+        remainingDistanceThresholdMeters: 50,
+      );
+
+      if (!mounted) return;
       setState(() {
-        _lastKnownPosition = position;
+        _activeRoute = route.copyWith(deliveries: allDeliveries);
+        _currentDelivery = pendingDeliveries.first;
+        _isInitialized = true;
       });
-
-      // Actualizar marcador del conductor
-      _updateDriverMarker(position);
-
-      // Verificar si está cerca del destino
-      if (_currentDelivery != null) {
-        _checkProximityToDestination(position);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.toString());
       }
-
-      // Detectar desvío (simplificado)
-      _checkRouteDeviation(position);
-    });
-  }
-
-  void _updateDriverMarker(Position position) {
-    final currentMarkers = Set<Marker>.from(_markers);
-
-    // Remover marcador anterior del conductor
-    currentMarkers.removeWhere((m) => m.markerId.value == 'driver');
-
-    // Agregar marcador actualizado
-    currentMarkers.add(
-      Marker(
-        markerId: const MarkerId('driver'),
-        position: LatLng(position.latitude, position.longitude),
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
-        rotation: position.heading,
-        anchor: const Offset(0.5, 0.5),
-        infoWindow: const InfoWindow(title: 'Tu ubicación'),
-      ),
-    );
-
-    setState(() {
-      _markers = currentMarkers;
-    });
-
-    // Centrar cámara en el conductor
-    _mapController?.animateCamera(CameraUpdate.newLatLng(LatLng(position.latitude, position.longitude)));
-  }
-
-  void _checkProximityToDestination(Position position) {
-    if (_currentDelivery == null) return;
-
-    final distance = Geolocator.distanceBetween(
-      position.latitude,
-      position.longitude,
-      _currentDelivery!.latitude,
-      _currentDelivery!.longitude,
-    );
-
-    // Si está a menos de 50 metros, mostrar notificación
-    if (distance < 50 && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('¡Has llegado al destino!'),
-          backgroundColor: AppColors.primaryGreen,
-          duration: const Duration(seconds: 2),
-        ),
-      );
     }
   }
 
-  void _checkRouteDeviation(Position position) async {
-    // Implementación simplificada de detección de desvío
-    // En producción, usarías la API de Google Maps Directions para rutas detalladas
-
-    if (_currentDelivery == null || _activeRoute == null) return;
-
-    // NOTE: Implementación completa requeriría:
-    // - API de Google Maps Directions para obtener ruta detallada
-    // - Comparar ubicación actual con waypoints de la ruta
-    // - Calcular desviación en metros
-    // - Activar reoptimización si desviación > umbral (ej: 200m)
-
-    /* Ejemplo de lógica (comentado):
-    final distanceToDestination = Geolocator.distanceBetween(
-      position.latitude,
-      position.longitude,
-      _currentDelivery!.latitude,
-      _currentDelivery!.longitude,
-    );
-    
-    // Si la distancia aumenta significativamente, considerar reoptimización
-    if (distanceToDestination > threshold) {
-      await _reoptimizeRoute();
+  void _onRemainingDistanceChanged(RemainingTimeOrDistanceChangedEvent event) {
+    if (!mounted || _isNearDestination) return;
+    if (event.remainingDistance <= 50) {
+      setState(() => _isNearDestination = true);
     }
-    */
   }
 
-  void _updateMapWithRoute() {
-    if (_activeRoute == null || _activeRoute!.deliveries.isEmpty) return;
-
-    final markers = <Marker>{};
-    final deliveries = _activeRoute!.deliveries;
-
-    // Crear marcadores para cada entrega
-    for (int i = 0; i < deliveries.length; i++) {
-      final delivery = deliveries[i];
-      final isCompleted = delivery.status == DeliveryStatus.entregada;
-      final isCurrent = delivery.id == _currentDelivery?.id;
-
-      markers.add(
-        Marker(
-          markerId: MarkerId(delivery.id),
-          position: LatLng(delivery.latitude, delivery.longitude),
-          icon: BitmapDescriptor.defaultMarkerWithHue(
-            isCompleted
-                ? BitmapDescriptor.hueGreen
-                : isCurrent
-                ? BitmapDescriptor.hueYellow
-                : BitmapDescriptor.hueRed,
-          ),
-          infoWindow: InfoWindow(title: '${i + 1}. ${delivery.debtorName}', snippet: delivery.address),
-        ),
-      );
-    }
-
-    // Crear polyline de la ruta
-    final routePoints = deliveries.map((d) => LatLng(d.latitude, d.longitude)).toList();
-
-    final polylines = <Polyline>{
-      Polyline(
-        polylineId: const PolylineId('active_route'),
-        points: routePoints,
-        color: AppColors.primaryGreen,
-        width: 5,
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
-        geodesic: true,
-      ),
-    };
-
-    setState(() {
-      _markers = markers;
-      _polylines = polylines;
-    });
+  /// Se llama automáticamente al llegar a cada parada
+  void _onArrival(OnArrivalEvent event) {
+    if (!mounted || _currentDelivery == null) return;
+    // El SDK confirma la llegada → mostrar el botón de registro
+    setState(() => _isNearDestination = true);
   }
 
   Future<void> _completeCurrentDelivery() async {
     if (_currentDelivery == null || _isCompletingDelivery) return;
 
+    // Captura local para evitar null check si el estado cambia durante awaits
+    final delivery = _currentDelivery!;
+
+    // Activar overlay ANTES de navegar: cuando el usuario regrese con pop,
+    // el widget tree ya tiene el ColoredBox blanco sobre el NavigationView,
+    // evitando el destello negro del SDK al revelar la pantalla de fondo.
     setState(() {
       _isCompletingDelivery = true;
+      _isTransitioning = true;
     });
 
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final driverId = authProvider.firebaseUser!.uid;
-
-    // Marcar entrega como completada en Firestore
-    await FirebaseFirestore.instance.collection('deliveries').doc(_currentDelivery!.id).update({
-      'status': DeliveryStatus.entregada.name,
-      'completedAt': FieldValue.serverTimestamp(),
-    });
-
-    // Marcar salida en tracking
-    final deliveryProvider = Provider.of<DeliveryProvider>(context, listen: false);
-    await deliveryProvider.markDeparture(driverId, _currentDelivery!.id);
-
-    // Actualizar ruta local
-    final updatedDeliveries = _activeRoute!.deliveries.map((d) {
-      if (d.id == _currentDelivery!.id) {
-        return d.copyWith(status: DeliveryStatus.entregada, completedAt: DateTime.now());
-      }
-      return d;
-    }).toList();
-
-    final updatedRoute = _activeRoute!.copyWith(
-      deliveries: updatedDeliveries,
-      currentDeliveryIndex: _activeRoute!.currentDeliveryIndex + 1,
+    // Pausar guía de voz mientras se captura evidencia
+    await GoogleMapsNavigator.setAudioGuidance(
+      NavigationAudioGuidanceSettings(
+        isBluetoothAudioEnabled: false,
+        isVibrationEnabled: false,
+        guidanceType: NavigationAudioGuidanceType.silent,
+      ),
     );
 
-    setState(() {
-      _activeRoute = updatedRoute;
-      _currentDelivery = updatedRoute.getNextDelivery();
-      _isCompletingDelivery = false;
-    });
+    if (!mounted) return;
 
-    // Actualizar mapa
-    _updateMapWithRoute();
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => DeliveryDetailsScreen(deliveryId: delivery.id)),
+    );
 
-    // Verificar si terminó la ruta
-    if (_currentDelivery == null) {
-      _completeRoute();
+    if (!mounted) return;
+
+    // Reanudar guía de voz
+    await GoogleMapsNavigator.setAudioGuidance(
+      NavigationAudioGuidanceSettings(
+        isBluetoothAudioEnabled: true,
+        isVibrationEnabled: true,
+        guidanceType: NavigationAudioGuidanceType.alertsAndGuidance,
+      ),
+    );
+
+    if (completed == true) {
+      await _advanceToNextDelivery();
     } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Siguiente: ${_currentDelivery!.debtorName}'),
-            backgroundColor: AppColors.primaryGreen,
-          ),
-        );
+      // Usuario canceló: quitar overlay y resetear estado
+      setState(() {
+        _isCompletingDelivery = false;
+        _isTransitioning = false;
+      });
+    }
+  }
+
+  Future<void> _advanceToNextDelivery() async {
+    if (_activeRoute == null || _currentDelivery == null) {
+      if (mounted) setState(() => _isTransitioning = false);
+      return;
+    }
+
+    try {
+      final currentId = _currentDelivery!.id;
+      final currentIndex = _activeRoute!.deliveries.indexWhere((d) => d.id == currentId);
+
+      // Marcar como entregada localmente
+      final updatedDeliveries = _activeRoute!.deliveries.map((d) {
+        if (d.id == currentId) {
+          return d.copyWith(status: DeliveryStatus.entregada, completedAt: DateTime.now());
+        }
+        return d;
+      }).toList();
+
+      // Avanzar al siguiente waypoint en el Navigation SDK
+      final isLastStop = currentIndex == _activeRoute!.deliveries.length - 1;
+      if (!isLastStop) {
+        await GoogleMapsNavigator.continueToNextDestination();
+      }
+
+      final remainingDeliveries = updatedDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _activeRoute = _activeRoute!.copyWith(deliveries: updatedDeliveries, currentDeliveryIndex: currentIndex + 1);
+        _currentDelivery = remainingDeliveries.isEmpty ? null : remainingDeliveries.first;
+        _isCompletingDelivery = false;
+        _isNearDestination = false;
+        // Si hay más entregas, quitar overlay. Si es la última, _completeRoute lo cierra.
+        if (remainingDeliveries.isNotEmpty) _isTransitioning = false;
+      });
+
+      if (remainingDeliveries.isEmpty) {
+        await _completeRoute();
+      }
+    } finally {
+      // Garantizar que el overlay nunca quede atascado
+      if (mounted && _isTransitioning) {
+        setState(() => _isTransitioning = false);
       }
     }
   }
 
-  Future<void> _completeRoute() async {
-    final deliveryProvider = Provider.of<DeliveryProvider>(context, listen: false);
+  // ── Métodos del simulador ──────────────────────────────────────────────
 
-    // Actualizar estado de la ruta a completada
+  Future<void> _toggleSimulation() async {
+    if (_isSimulating) {
+      await GoogleMapsNavigator.simulator.pauseSimulation();
+      setState(() => _isSimulating = false);
+    } else {
+      await GoogleMapsNavigator.simulator.simulateLocationsAlongExistingRouteWithOptions(
+        SimulationOptions(speedMultiplier: _simSpeed),
+      );
+      setState(() => _isSimulating = true);
+    }
+  }
+
+  Future<void> _changeSimSpeed(double speed) async {
+    setState(() => _simSpeed = speed);
+    if (_isSimulating) {
+      await GoogleMapsNavigator.simulator.pauseSimulation();
+      await GoogleMapsNavigator.simulator.simulateLocationsAlongExistingRouteWithOptions(
+        SimulationOptions(speedMultiplier: speed),
+      );
+    }
+  }
+
+  Future<void> _completeRoute() async {
+    final deliveryProvider = context.read<DeliveryProvider>();
+
+    // Cancelar streams antes del cleanup para evitar errores en listeners
+    await _distanceSub?.cancel();
+    _distanceSub = null;
+
     await FirebaseFirestore.instance.collection('driver_routes').doc(widget.routeId).update({
       'status': RouteStatus.completed.name,
       'completedAt': FieldValue.serverTimestamp(),
     });
 
-    // Detener tracking
     await deliveryProvider.stopRouteTracking();
+    if (!_navigatorCleaned) {
+      _navigatorCleaned = true;
+      await GoogleMapsNavigator.stopGuidance();
+      await GoogleMapsNavigator.cleanup();
+    }
 
-    if (mounted) {
-      // Mostrar diálogo de felicitaciones
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.check_circle, color: AppColors.primaryGreen, size: 32),
-              SizedBox(width: 12),
-              Text('¡Ruta Completada!'),
-            ],
-          ),
-          content: const Text('Has completado todas las entregas de esta ruta. ¡Excelente trabajo!'),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context); // Cerrar diálogo
-                Navigator.pop(context); // Volver a pantalla anterior
-              },
-              child: const Text('Aceptar'),
-            ),
+    if (!mounted) return;
+
+    // Quitar el overlay blanco DESPUÉS del cleanup — ya no hay pantalla negra del SDK
+    setState(() => _isTransitioning = false);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle, color: AppColors.primaryGreen, size: 32),
+            SizedBox(width: 12),
+            Text('¡Ruta Completada!'),
           ],
         ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_activeRoute == null || !_isRouteStarted) {
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Cargando ruta...'),
-          backgroundColor: AppColors.primaryGreen,
-          foregroundColor: Colors.white,
-        ),
-        body: const Center(
-          child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation<Color>(AppColors.primaryGreen)),
-        ),
-      );
-    }
-
-    final progress = _activeRoute!.getProgress();
-    final completedCount = _activeRoute!.getCompletedDeliveriesCount();
-    final totalCount = _activeRoute!.deliveries.length;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Tracking en Tiempo Real'),
-        backgroundColor: AppColors.primaryGreen,
-        foregroundColor: Colors.white,
+        content: const Text('Has completado todas las entregas de esta ruta. ¡Excelente trabajo!'),
         actions: [
-          // Progreso en el AppBar
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Text(
-                '$completedCount/$totalCount',
-                style: AppTextStyles.bodyLarge.copyWith(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context); // cerrar diálogo
+              Navigator.pop(context); // volver al mapa
+            },
+            child: const Text('Aceptar'),
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          // Mapa con tracking
-          GoogleMap(
-            initialCameraPosition: CameraPosition(
-              target: _lastKnownPosition != null
-                  ? LatLng(_lastKnownPosition!.latitude, _lastKnownPosition!.longitude)
-                  : LatLng(_currentDelivery!.latitude, _currentDelivery!.longitude),
-              zoom: 15,
+    );
+  }
+
+  // ─── BUILD ───────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    if (_errorMessage != null) return _buildErrorState();
+    if (!_isInitialized) return _buildLoadingState();
+
+    final completedCount = _activeRoute!.deliveries.where((d) => d.status == DeliveryStatus.entregada).length;
+    final totalCount = _activeRoute!.deliveries.length;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            // Vista de navegación embebida (ocupa toda la pantalla)
+            Column(
+              children: [
+                Expanded(
+                  child: GoogleMapsNavigationView(
+                    initialNavigationUIEnabledPreference: NavigationUIEnabledPreference.automatic,
+                    onViewCreated: (GoogleNavigationViewController controller) async {
+                      await controller.setMyLocationEnabled(true);
+                      await controller.setSpeedLimitIconEnabled(true);
+                      await controller.setSpeedometerEnabled(true);
+                    },
+                  ),
+                ),
+                // Panel inferior anclado fuera del Stack para que no flote
+                _buildDeliveryPanel(completedCount, totalCount),
+              ],
             ),
-            markers: _markers,
-            polylines: _polylines,
-            myLocationEnabled: true,
-            myLocationButtonEnabled: true,
-            zoomControlsEnabled: false,
-            mapToolbarEnabled: false,
-            onMapCreated: (controller) {
-              _mapController = controller;
-            },
+
+            // ── Panel de simulación (sólo en debug) ──────────────────────────
+            if (kDebugMode)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 8,
+                right: 8,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    FloatingActionButton.small(
+                      heroTag: 'sim_toggle',
+                      backgroundColor: _isSimulating ? Colors.orange.shade700 : AppColors.primaryGreen,
+                      onPressed: _isInitialized ? _toggleSimulation : null,
+                      child: Icon(_isSimulating ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                    ),
+                    if (_isSimulating) ...[
+                      SizedBox(height: 6.h),
+                      ...[1.0, 2.0, 5.0, 10.0].map((speed) {
+                        final selected = _simSpeed == speed;
+                        return Padding(
+                          padding: EdgeInsets.only(bottom: 4.h),
+                          child: FloatingActionButton.small(
+                            heroTag: 'sim_speed_$speed',
+                            backgroundColor: selected ? AppColors.primaryGreen : Colors.white,
+                            elevation: selected ? 4 : 2,
+                            onPressed: () => _changeSimSpeed(speed),
+                            child: Text(
+                              '${speed.toInt()}×',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                                color: selected ? Colors.white : Colors.black87,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ),
+              ),
+
+            // ── Overlay de transición entre paradas ──────────────────────────
+            if (_isTransitioning)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(AppColors.primaryGreen)),
+                        SizedBox(height: 16.h),
+                        Text('Actualizando ruta…', style: AppTextStyles.bodyMedium),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadingState() {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Iniciando navegación…'),
+        backgroundColor: AppColors.primaryGreen,
+        foregroundColor: Colors.white,
+      ),
+      body: const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(AppColors.primaryGreen)),
+            SizedBox(height: 16),
+            Text('Calculando ruta óptima…'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Error de navegación'),
+        backgroundColor: AppColors.errorRed,
+        foregroundColor: Colors.white,
+      ),
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24.r),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline, color: AppColors.errorRed, size: 64),
+              SizedBox(height: 16.h),
+              Text(_errorMessage ?? 'Error desconocido', textAlign: TextAlign.center, style: AppTextStyles.bodyMedium),
+              SizedBox(height: 24.h),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Volver'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeliveryPanel(int completedCount, int totalCount) {
+    return Container(
+      padding: EdgeInsets.fromLTRB(20.w, 20.h, 20.w, 20.h),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .1), blurRadius: 8.r, offset: const Offset(0, -2))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Barra de progreso con degradado
+          Row(
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    Container(
+                      height: 6.h,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD9D9D9),
+                        borderRadius: BorderRadius.circular(10.r),
+                      ),
+                    ),
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: totalCount > 0 ? completedCount / totalCount : 0),
+                      duration: const Duration(milliseconds: 800),
+                      curve: Curves.bounceInOut,
+                      builder: (_, value, _) => FractionallySizedBox(
+                        widthFactor: value,
+                        child: Container(
+                          height: 6.h,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.centerRight,
+                              end: Alignment.centerLeft,
+                              colors: [AppColors.primaryGreen, AppColors.secondaryYellow],
+                            ),
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: 8.w),
+              Text(
+                '$completedCount/$totalCount entregas',
+                style: AppTextStyles.bodySmall.copyWith(color: AppColors.primaryGreen, fontWeight: FontWeight.bold),
+              ),
+            ],
           ),
 
-          // Barra de progreso
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: Container(
-              margin: const EdgeInsets.all(16),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10)],
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          if (_currentDelivery != null) ...[
+            SizedBox(height: 10.h),
+
+            // Info de la entrega actual
+            Row(
+              children: [
+                Container(
+                  padding: EdgeInsets.all(8.r),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryGreen.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8.r),
+                  ),
+                  child: const Icon(Icons.location_on, color: AppColors.primaryGreen, size: 20),
+                ),
+                SizedBox(width: 10.w),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Progreso de entregas',
+                        _currentDelivery!.debtorName,
                         style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.bold),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '${(progress * 100).toStringAsFixed(0)}%',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: AppColors.primaryGreen,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        _currentDelivery!.address,
+                        style: AppTextStyles.bodySmall.copyWith(color: Colors.grey[600]),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: progress,
-                    backgroundColor: Colors.grey[300],
-                    valueColor: const AlwaysStoppedAnimation<Color>(AppColors.primaryGreen),
-                    minHeight: 8,
+                ),
+              ],
+            ),
+
+            SizedBox(height: AppSpacing.lg),
+
+            // Botón registrar entrega (solo visible a ≤50 m del domicilio)
+            if (_isNearDestination)
+              SizedBox(
+                width: double.infinity,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: _isCompletingDelivery
+                        ? const LinearGradient(colors: [Colors.grey, Colors.grey])
+                        : const LinearGradient(
+                            colors: [AppColors.primaryGreen, AppColors.secondaryYellow],
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                          ),
+                    borderRadius: BorderRadius.circular(12.r),
                   ),
-                ],
-              ),
-            ),
-          ),
-
-          // Panel de información de entrega actual
-          if (_currentDelivery != null)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: const BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, -4)),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Título
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryGreen.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Icon(Icons.navigation, color: AppColors.primaryGreen, size: 24),
-                        ),
-                        const SizedBox(width: 12),
-                        Text('Próxima entrega', style: AppTextStyles.heading2.copyWith(fontWeight: FontWeight.bold)),
-                      ],
+                  child: ElevatedButton(
+                    onPressed: _isCompletingDelivery ? null : _completeCurrentDelivery,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      padding: EdgeInsets.symmetric(vertical: 14.h),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
                     ),
-
-                    const SizedBox(height: 16),
-
-                    // Información del cliente
-                    Row(
-                      children: [
-                        const Icon(Icons.person, size: 20),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _currentDelivery!.debtorName,
-                            style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    // Dirección
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.location_on, size: 20),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(_currentDelivery!.address, style: AppTextStyles.bodyMedium)),
-                      ],
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    // Botón para completar entrega
-                    ElevatedButton(
-                      onPressed: _isCompletingDelivery ? null : _completeCurrentDelivery,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primaryGreen,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        minimumSize: const Size(double.infinity, 0),
-                      ),
-                      child: _isCompletingDelivery
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            )
-                          : Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.check_circle, size: 24),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'Marcar como entregada',
-                                  style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.bold),
+                    child: _isCompletingDelivery
+                        ? SizedBox(
+                            height: 20.h,
+                            width: 20.w,
+                            child: CircularProgressIndicator(strokeWidth: 2.w, color: Colors.white),
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Icon(Icons.assignment_turned_in_outlined, size: 20.r),
+                              SizedBox(width: 8.w),
+                              Text(
+                                'Registrar entrega',
+                                style: AppTextStyles.bodyLarge.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
                                 ),
-                              ],
-                            ),
-                    ),
-                  ],
+                              ),
+                            ],
+                          ),
+                  ),
                 ),
               ),
-            ),
+          ],
         ],
       ),
     );
@@ -562,8 +642,12 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
   @override
   void dispose() {
-    _locationSubscription?.cancel();
-    _mapController?.dispose();
+    _distanceSub?.cancel();
+    if (!_navigatorCleaned) {
+      _navigatorCleaned = true;
+      GoogleMapsNavigator.stopGuidance();
+      GoogleMapsNavigator.cleanup();
+    }
     super.dispose();
   }
 }

@@ -16,7 +16,7 @@ description: "Conductores que realizan visitas de cobranza domiciliaria"
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.0
 
 environment:
   sdk: ^3.9.2
@@ -43,9 +43,12 @@ dependencies:
   cloud_firestore: ^6.1.2
   firebase_storage: ^13.0.6
   cloud_functions: ^6.0.6
+  firebase_analytics: ^12.3.0
+  firebase_performance: ^0.11.3
 
   # Maps & Location
-  google_maps_flutter: ^2.14.2
+  google_maps_flutter: ^2.16.0
+  google_navigation_flutter: ^0.8.3
   geolocator: ^14.0.2
   geocoding: ^4.0.0
   flutter_polyline_points: ^2.1.0
@@ -90,18 +93,21 @@ dependencies:
 
   # Responsive Design
   flutter_screenutil: ^5.9.3
+  firebase_crashlytics: ^5.2.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
-  # The "flutter_lints" package below contains a set of recommended lints to
-  # encourage good coding practices. The lint set provided by the package is
-  # activated in the `analysis_options.yaml` file located at the root of your
-  # package. See that file for information about deactivating specific lint
-  # rules and activating additional ones.
   flutter_lints: ^6.0.0
-  flutter_native_splash: ^2.4.7
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/icon_only.png"
+  min_sdk_android: 23
+  web:
+    generate: false
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

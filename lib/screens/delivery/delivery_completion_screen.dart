@@ -47,6 +47,8 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
         setState(() => _evidencePhoto = File(photo.path));
       }
     } catch (e) {
+      if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al tomar foto: $e')));
     }
   }
@@ -97,6 +99,8 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
         qrScanned: _qrScanned,
       );
 
+      if (!mounted) return;
+
       // Complete delivery
       final deliveryProvider = context.read<DeliveryProvider>();
       final success = await deliveryProvider.completeDelivery(widget.deliveryId, completion);
@@ -107,7 +111,7 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Entrega completada exitosamente'), backgroundColor: AppColors.primaryGreen),
         );
-        context.go('/home');
+        context.goNamed('home');
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

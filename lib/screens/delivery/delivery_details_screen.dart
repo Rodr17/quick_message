@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +9,7 @@ import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
+import '../../services/storage_service.dart';
 
 class DeliveryDetailsScreen extends StatefulWidget {
   final String deliveryId;
@@ -22,12 +25,88 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   final TextEditingController _referenceNameController = TextEditingController();
   final TextEditingController _referencePhoneController = TextEditingController();
 
+  String? _scannedQr;
+  File? _evidencePhoto;
+  VisitResult? _visitResult;
+  bool _isSubmitting = false;
+
+  bool get _evidenceCaptured => _scannedQr != null && _evidencePhoto != null && _visitResult != null;
+
   @override
   void dispose() {
     _notesController.dispose();
     _referenceNameController.dispose();
     _referencePhoneController.dispose();
     super.dispose();
+  }
+
+  /// Inicia el flujo: Escanear QR → Capturar foto → Resultado de visita
+  Future<void> _startScanFlow() async {
+    // Paso 1: Escanear QR
+    final qrCode = await context.pushNamed<String?>('scan-qr');
+    if (qrCode == null || !mounted) return;
+    setState(() => _scannedQr = qrCode);
+
+    // Paso 2: Capturar foto
+    final photo = await context.pushNamed<File?>('capture-photo');
+    if (photo == null || !mounted) return;
+    setState(() => _evidencePhoto = photo);
+
+    // Paso 3: Formulario de resultado de visita
+    final result = await context.pushNamed<VisitResult?>('visit-result');
+    if (result == null || !mounted) return;
+    setState(() => _visitResult = result);
+  }
+
+  /// Finaliza la entrega: sube foto, guarda QR, marca entregada
+  Future<void> _terminateDelivery(String deliveryId) async {
+    if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+
+    try {
+      final deliveryProvider = context.read<DeliveryProvider>();
+      final storageService = StorageService();
+
+      // Subir foto de evidencia
+      String? photoUrl;
+      if (_evidencePhoto != null) {
+        photoUrl = await storageService.uploadDeliveryEvidence(_evidencePhoto!, deliveryId);
+      }
+
+      // Crear objeto de finalización de entrega
+      final completion = DeliveryCompletion(
+        attendedBy: _referenceNameController.text.trim(),
+        phoneNumber: _referencePhoneController.text.trim(),
+        notes: _notesController.text.trim(),
+        photoEvidenceUrl: photoUrl,
+        qrScanned: _scannedQr,
+        visitResult: _visitResult,
+      );
+
+      // Marcar entrega como completada en Firestore
+      final success = await deliveryProvider.completeDelivery(deliveryId, completion);
+
+      if (!mounted) return;
+
+      if (success) {
+        context.pop(true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(deliveryProvider.errorMessage ?? 'Error al completar la entrega'),
+            backgroundColor: AppColors.errorRed,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error inesperado: $e'), backgroundColor: AppColors.errorRed));
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override
@@ -121,7 +200,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                 SizedBox(height: AppSpacing.lg),
 
                 // Sección Tipo de entrega
-                _buildInfoField('Tipo de entrega', delivery.documentType),
+                _buildInfoField('Tipo de entrega', delivery.deliveryType.label),
 
                 SizedBox(height: AppSpacing.lg),
 
@@ -284,29 +363,105 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
 
                 SizedBox(height: AppSpacing.lg),
 
-                // Scan document button
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF0779BE), AppColors.accentBlue],
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                    ),
-                    borderRadius: BorderRadius.circular(10.r),
+                // Scan document / Terminar entrega button
+                if (_evidenceCaptured) ...[
+                  // Indicadores de evidencia capturada
+                  Row(
+                    children: [
+                      Icon(Icons.qr_code, color: AppColors.primaryGreen, size: 18.r),
+                      SizedBox(width: 6.w),
+                      Expanded(
+                        child: Text(
+                          'QR: $_scannedQr',
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            color: AppColors.primaryGreen,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                  child: ElevatedButton(
-                    onPressed: () {},
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      shadowColor: Colors.transparent,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.r)),
+                  SizedBox(height: 8.h),
+                  Row(
+                    children: [
+                      Icon(Icons.photo_camera, color: AppColors.primaryGreen, size: 18.r),
+                      SizedBox(width: 6.w),
+                      Text(
+                        'Fotografía capturada',
+                        style: AppTextStyles.bodyMedium.copyWith(
+                          color: AppColors.primaryGreen,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 8.h),
+                  Row(
+                    children: [
+                      Icon(Icons.assignment_turned_in_outlined, color: AppColors.primaryGreen, size: 18.r),
+                      SizedBox(width: 6.w),
+                      Expanded(
+                        child: Text(
+                          'Resultado: ${_visitResult!.mainResult}${_visitResult!.subResult != null ? ' · ${_visitResult!.subResult}' : ''}',
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            color: AppColors.primaryGreen,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: AppSpacing.lg),
+                  Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppColors.primaryGreen, AppColors.secondaryYellow],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                      borderRadius: BorderRadius.circular(10.r),
                     ),
-                    child: Text(
-                      'Escanear documento',
-                      style: AppTextStyles.buttonLarge.copyWith(fontSize: 18.sp, height: 1.33),
+                    child: ElevatedButton(
+                      onPressed: _isSubmitting ? null : () => _terminateDelivery(delivery!.id),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.r)),
+                      ),
+                      child: _isSubmitting
+                          ? SizedBox(
+                              height: 20.h,
+                              width: 20.w,
+                              child: const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Text('Terminar entrega', style: AppTextStyles.buttonLarge.copyWith(fontSize: 18.sp)),
                     ),
                   ),
-                ),
+                ] else
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF0779BE), AppColors.accentBlue],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                      borderRadius: BorderRadius.circular(10.r),
+                    ),
+                    child: ElevatedButton(
+                      onPressed: _startScanFlow,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.r)),
+                      ),
+                      child: Text('Escanear documento', style: AppTextStyles.buttonLarge.copyWith(fontSize: 18.sp)),
+                    ),
+                  ),
 
                 SizedBox(height: AppSpacing.xxxl),
               ],
@@ -366,7 +521,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   /// Verifica si debe mostrar el nombre completo
   /// Solo muestra nombre completo si la entrega ya fue aceptada
   bool _shouldShowFullName(Delivery delivery) {
-    return delivery.status != 'disponible';
+    return delivery.status != DeliveryStatus.disponible;
   }
 
   /// Oculta parcialmente el nombre para proteger privacidad

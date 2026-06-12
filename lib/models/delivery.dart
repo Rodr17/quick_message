@@ -4,6 +4,16 @@ enum DeliveryStatus { disponible, pendiente, enRuta, entregada }
 
 enum Priority { alta, media, baja }
 
+enum DeliveryType {
+  visita,
+  cobranza;
+
+  String get label => switch (this) {
+    DeliveryType.visita => 'Visita',
+    DeliveryType.cobranza => 'Cobranza',
+  };
+}
+
 class Delivery {
   final String id;
   final String debtorName;
@@ -18,7 +28,7 @@ class Delivery {
   final DateTime? completedAt;
   final DeliveryCompletion? completion;
   final String? qrCode;
-  final String documentType;
+  final DeliveryType deliveryType;
   final DateTime deadline;
   final double payment;
   final double? distance;
@@ -40,7 +50,7 @@ class Delivery {
     this.completedAt,
     this.completion,
     this.qrCode,
-    this.documentType = 'Contrato',
+    this.deliveryType = DeliveryType.visita,
     required this.deadline,
     this.payment = 10.0,
     this.distance,
@@ -51,7 +61,6 @@ class Delivery {
 
   factory Delivery.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
-    print('Delivery ID: ${doc.id}');
     return Delivery(
       id: doc.id,
       debtorName: data['debtorName'] ?? '',
@@ -69,7 +78,10 @@ class Delivery {
       completedAt: data['completedAt'] != null ? (data['completedAt'] as Timestamp).toDate() : null,
       completion: data['completion'] != null ? DeliveryCompletion.fromMap(data['completion']) : null,
       qrCode: data['qrCode'],
-      documentType: data['documentType'] ?? 'Contrato',
+      deliveryType: DeliveryType.values.firstWhere(
+        (e) => e.name == (data['deliveryType'] as String?)?.toLowerCase(),
+        orElse: () => DeliveryType.visita,
+      ),
       deadline: data['deadline'] != null ? (data['deadline'] as Timestamp).toDate() : DateTime.parse('0000-01-01'),
       payment: (data['payment'] ?? 00.0).toDouble(),
       distance: data['distance'] != null ? (data['distance'] as num).toDouble() : null,
@@ -93,7 +105,7 @@ class Delivery {
       'completedAt': completedAt != null ? Timestamp.fromDate(completedAt!) : null,
       'completion': completion?.toMap(),
       'qrCode': qrCode,
-      'documentType': documentType,
+      'deliveryType': deliveryType.name,
       'deadline': Timestamp.fromDate(deadline),
       'payment': payment,
       'distance': distance,
@@ -117,7 +129,7 @@ class Delivery {
     DateTime? completedAt,
     DeliveryCompletion? completion,
     String? qrCode,
-    String? documentType,
+    DeliveryType? deliveryType,
     DateTime? deadline,
     double? payment,
     double? distance,
@@ -139,7 +151,7 @@ class Delivery {
       completedAt: completedAt ?? this.completedAt,
       completion: completion ?? this.completion,
       qrCode: qrCode ?? this.qrCode,
-      documentType: documentType ?? this.documentType,
+      deliveryType: deliveryType ?? this.deliveryType,
       deadline: deadline ?? this.deadline,
       payment: payment ?? this.payment,
       distance: distance ?? this.distance,
@@ -156,6 +168,7 @@ class DeliveryCompletion {
   final String notes;
   final String? photoEvidenceUrl;
   final String? qrScanned;
+  final VisitResult? visitResult;
 
   DeliveryCompletion({
     required this.attendedBy,
@@ -163,6 +176,7 @@ class DeliveryCompletion {
     required this.notes,
     this.photoEvidenceUrl,
     this.qrScanned,
+    this.visitResult,
   });
 
   factory DeliveryCompletion.fromMap(Map<String, dynamic> map) {
@@ -172,6 +186,7 @@ class DeliveryCompletion {
       notes: map['notes'] ?? '',
       photoEvidenceUrl: map['photoEvidenceUrl'],
       qrScanned: map['qrScanned'],
+      visitResult: map['visitResult'] != null ? VisitResult.fromMap(map['visitResult']) : null,
     );
   }
 
@@ -182,6 +197,37 @@ class DeliveryCompletion {
       'notes': notes,
       'photoEvidenceUrl': photoEvidenceUrl,
       'qrScanned': qrScanned,
+      'visitResult': visitResult?.toMap(),
+    };
+  }
+}
+
+class VisitResult {
+  final String mainResult;
+  final String? subResult;
+  final String? alternatePhone;
+  final DateTime? paymentDate;
+  final double? paymentAmount;
+
+  VisitResult({required this.mainResult, this.subResult, this.alternatePhone, this.paymentDate, this.paymentAmount});
+
+  factory VisitResult.fromMap(Map<String, dynamic> map) {
+    return VisitResult(
+      mainResult: map['mainResult'] ?? '',
+      subResult: map['subResult'],
+      alternatePhone: map['alternatePhone'],
+      paymentDate: map['paymentDate'] != null ? (map['paymentDate'] as Timestamp).toDate() : null,
+      paymentAmount: map['paymentAmount'] != null ? (map['paymentAmount'] as num).toDouble() : null,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'mainResult': mainResult,
+      'subResult': subResult,
+      'alternatePhone': alternatePhone,
+      'paymentDate': paymentDate != null ? Timestamp.fromDate(paymentDate!) : null,
+      'paymentAmount': paymentAmount,
     };
   }
 }

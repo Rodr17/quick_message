@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_polyline_points/flutter_polyline_points.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../config/firebase_config.dart';
 
 /// Servicio para interactuar con Google Maps APIs (Directions, Distance Matrix, etc.)
@@ -58,9 +61,9 @@ class GoogleMapsService {
 
         // Validar respuesta
         if (data['status'] != 'OK') {
-          print('⚠️ Google Directions API error: ${data['status']}');
+          debugPrint('⚠️ Google Directions API error: ${data['status']}');
           if (data['error_message'] != null) {
-            print('   Message: ${data['error_message']}');
+            debugPrint('   Message: ${data['error_message']}');
           }
           return null;
         }
@@ -82,12 +85,12 @@ class GoogleMapsService {
           return totalDistanceMeters;
         }
       } else {
-        print('⚠️ Google Directions API HTTP error: ${response.statusCode}');
+        debugPrint('⚠️ Google Directions API HTTP error: ${response.statusCode}');
       }
 
       return null;
     } catch (e) {
-      print('❌ Error al calcular distancia de ruta: $e');
+      debugPrint('❌ Error al calcular distancia de ruta: $e');
       return null;
     }
   }
@@ -130,7 +133,7 @@ class GoogleMapsService {
         final data = response.data;
 
         if (data['status'] != 'OK') {
-          print('⚠️ Google Directions API error: ${data['status']}');
+          debugPrint('⚠️ Google Directions API error: ${data['status']}');
           return null;
         }
 
@@ -159,7 +162,7 @@ class GoogleMapsService {
 
       return null;
     } catch (e) {
-      print('❌ Error al calcular duración de ruta: $e');
+      debugPrint('❌ Error al calcular duración de ruta: $e');
       return null;
     }
   }
@@ -201,7 +204,7 @@ class GoogleMapsService {
         final data = response.data;
 
         if (data['status'] != 'OK') {
-          print('⚠️ Google Directions API error: ${data['status']}');
+          debugPrint('⚠️ Google Directions API error: ${data['status']}');
           return null;
         }
 
@@ -239,7 +242,33 @@ class GoogleMapsService {
 
       return null;
     } catch (e) {
-      print('❌ Error al obtener información de ruta: $e');
+      debugPrint('❌ Error al obtener información de ruta: $e');
+      return null;
+    }
+  }
+
+  /// Obtiene y decodifica la polyline de ruta real entre dos puntos.
+  ///
+  /// Retorna [List<LatLng>] con los puntos de la ruta siguiendo calles,
+  /// o `null` si hay error o no se obtiene respuesta de la API.
+  Future<List<LatLng>?> getDecodedRoutePolyline(LatLng origin, LatLng destination) async {
+    try {
+      final routeInfo = await getRouteInfo(
+        fromLat: origin.latitude,
+        fromLng: origin.longitude,
+        toLat: destination.latitude,
+        toLng: destination.longitude,
+      );
+
+      if (routeInfo == null || routeInfo['polyline'] == null) return null;
+
+      final encodedPolyline = routeInfo['polyline'] as String;
+      final decodedPoints = PolylinePoints().decodePolyline(encodedPolyline);
+      if (decodedPoints.isEmpty) return null;
+
+      return decodedPoints.map((p) => LatLng(p.latitude, p.longitude)).toList();
+    } catch (e) {
+      debugPrint('❌ Error decodificando polyline: $e');
       return null;
     }
   }

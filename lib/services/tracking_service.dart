@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 import 'location_service.dart';
@@ -25,7 +26,7 @@ class TrackingService {
         _updateDriverLocation(driverId: driverId, routeId: routeId, position: position);
       },
       onError: (error) {
-        print('Error en tracking: $error');
+        debugPrint('Error en tracking: $error');
       },
     );
   }
@@ -49,7 +50,7 @@ class TrackingService {
         'lastUpdated': DateTime.now().toIso8601String(),
       }, SetOptions(merge: true));
     } catch (e) {
-      print('Error actualizando ubicación: $e');
+      debugPrint('Error actualizando ubicación: $e');
     }
   }
 
@@ -74,7 +75,7 @@ class TrackingService {
 
       return doc.data();
     } catch (e) {
-      print('Error obteniendo última ubicación: $e');
+      debugPrint('Error obteniendo última ubicación: $e');
       return null;
     }
   }
@@ -88,7 +89,7 @@ class TrackingService {
         'arrivedAt': FieldValue.serverTimestamp(),
       });
     } catch (e) {
-      print('Error marcando llegada: $e');
+      debugPrint('Error marcando llegada: $e');
     }
   }
 
@@ -102,7 +103,7 @@ class TrackingService {
         'departedAt': FieldValue.serverTimestamp(),
       });
     } catch (e) {
-      print('Error marcando salida: $e');
+      debugPrint('Error marcando salida: $e');
     }
   }
 
@@ -116,7 +117,7 @@ class TrackingService {
         'routeStartedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
-      print('Error activando ruta: $e');
+      debugPrint('Error activando ruta: $e');
     }
   }
 
@@ -131,7 +132,7 @@ class TrackingService {
       // Detener tracking
       await stopTracking();
     } catch (e) {
-      print('Error completando ruta: $e');
+      debugPrint('Error completando ruta: $e');
     }
   }
 
@@ -147,7 +148,7 @@ class TrackingService {
       await stopTracking();
       await _firestore.collection('driver_tracking').doc(driverId).delete();
     } catch (e) {
-      print('Error limpiando tracking: $e');
+      debugPrint('Error limpiando tracking: $e');
     }
   }
 }

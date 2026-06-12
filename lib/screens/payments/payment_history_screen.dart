@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
+import '../../models/payment.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/delivery_provider.dart';
+import '../../services/analytics_service.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
   const PaymentHistoryScreen({super.key});
@@ -21,8 +23,9 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authProvider = context.read<AuthProvider>();
       if (authProvider.firebaseUser != null) {
-        context.read<DeliveryProvider>().listenToCompletedDeliveries(authProvider.firebaseUser!.uid);
+        context.read<DeliveryProvider>().listenToDriverPayments(authProvider.firebaseUser!.uid);
       }
+      AnalyticsService.instance.logPaymentViewed();
     });
   }
 
@@ -47,9 +50,9 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
       ),
       body: Consumer<DeliveryProvider>(
         builder: (context, deliveryProvider, child) {
-          final completedDeliveries = deliveryProvider.completedDeliveries;
+          final payments = deliveryProvider.driverPayments;
 
-          if (completedDeliveries.isEmpty) {
+          if (payments.isEmpty) {
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -64,17 +67,13 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
 
           return Container(
             color: const Color(0xFFFAFAFA),
+            padding: AppSpacing.pagePadding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Título "Historial de pagos"
                 Padding(
-                  padding: EdgeInsets.only(
-                    left: AppSpacing.pagePaddingHorizontal,
-                    right: AppSpacing.pagePaddingHorizontal,
-                    top: 22.h,
-                    bottom: AppSpacing.md,
-                  ),
+                  padding: EdgeInsets.only(bottom: AppSpacing.md),
                   child: Text(
                     'Historial de pagos',
                     style: AppTextStyles.heading1.copyWith(
@@ -87,24 +86,20 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
 
                 // Lista de pagos
                 Expanded(
-                  child: ListView.builder(
-                    padding: EdgeInsets.symmetric(horizontal: AppSpacing.pagePaddingHorizontal, vertical: 10.h),
-                    itemCount: completedDeliveries.length,
+                  child: ListView.separated(
+                    separatorBuilder: (context, index) => SizedBox(height: 20.h),
+                    itemCount: payments.length,
                     itemBuilder: (context, index) {
-                      final delivery = completedDeliveries[index];
-                      final date = delivery.completedAt;
-                      debugPrint(
-                        'Delivery completedAt: ${delivery.completedAt}',
-                      ); // Agrega este print para verificar el valor de completedAt
-                      final dateStr = date != null
-                          ? '${_getMonthName(date.month)} ${date.day.toString().padLeft(2, '0')}, ${date.year}'
-                          : 'Mes 00, 0000';
+                      final payment = payments[index];
+                      final date = payment.paidAt ?? payment.createdAt;
+                      final dateStr =
+                          '${_getMonthName(date.month)} ${date.day.toString().padLeft(2, '0')}, ${date.year}';
 
                       return _buildPaymentCard(
-                        type: delivery.documentType,
+                        type: payment.status.label,
                         date: dateStr,
-                        amount: '\$${delivery.payment.toStringAsFixed(2)}',
-                        status: 'Pagado',
+                        amount: '\$${payment.amount.toStringAsFixed(2)}',
+                        status: payment.status.label,
                       );
                     },
                   ),
@@ -128,7 +123,14 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
     required String amount,
     required String status,
   }) {
-    final isPaid = status.toLowerCase() == 'pagado';
+    final isPaid = status == PaymentStatus.paid.label;
+    final isRejected = status == PaymentStatus.rejected.label;
+
+    final List<Color> badgeColors = isPaid
+        ? [AppColors.primaryGreen, AppColors.secondaryYellow]
+        : isRejected
+        ? [const Color(0xFFDC2626), const Color(0xFFF87171)]
+        : [const Color(0xFF0779BE), AppColors.accentBlue, const Color(0xFF99E6FF)];
 
     return Container(
       padding: EdgeInsets.all(17.r),
@@ -159,11 +161,9 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  // type,
-                  isPaid ? 'Entregado' : 'Verificación',
+                  type,
                   style: AppTextStyles.bodyLarge.copyWith(fontFamily: 'Inter', color: const Color(0xFF171717)),
                 ),
-
                 Text(date, style: AppTextStyles.bodyMedium.copyWith(color: const Color(0xFF737373))),
               ],
             ),
@@ -175,21 +175,16 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
             children: [
               Text(
                 amount,
-                style: AppTextStyles.bodyLarge.copyWith(
-                  fontFamily: 'Inter',
-                  color: const Color(0xFF171717),
-                ),
+                style: AppTextStyles.bodyLarge.copyWith(fontFamily: 'Inter', color: const Color(0xFF171717)),
               ),
-              
+
               Container(
-                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 2.h),
+                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: AppSpacing.xs),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: isPaid
-                        ? [AppColors.primaryGreen, AppColors.secondaryYellow]
-                        : [const Color(0xFF0779BE), AppColors.accentBlue, const Color(0xFF99E6FF)],
-                    begin: Alignment(0.00, 0.50),
-                    end: Alignment(1.00, 0.50),
+                    colors: badgeColors,
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
                   ),
                   borderRadius: BorderRadius.circular(15.r),
                 ),
