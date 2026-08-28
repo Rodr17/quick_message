@@ -13,6 +13,7 @@ import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
 import '../../models/driver_route.dart';
 import '../../services/analytics_service.dart';
+import '../../services/tracking_service.dart';
 import '../delivery/delivery_details_screen.dart';
 
 class ActiveTrackingScreen extends StatefulWidget {
@@ -174,6 +175,18 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     if (!mounted || _currentDelivery == null) return;
     // El SDK confirma la llegada → mostrar el botón de registro
     setState(() => _isNearDestination = true);
+
+    // Actualizar tracking en Firestore con las coordenadas de la entrega
+    // para que el panel web muestre al conductor exactamente en el domicilio
+    // (no en la última posición GPS antes de llegar, que puede tener 30-50m
+    // de error).
+    final delivery = _currentDelivery!;
+    TrackingService().markArrival(
+      driverId: context.read<AuthProvider>().firebaseUser!.uid,
+      deliveryId: delivery.id,
+      deliveryLat: delivery.latitude,
+      deliveryLng: delivery.longitude,
+    );
   }
 
   Future<void> _completeCurrentDelivery() async {
@@ -301,6 +314,8 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
   Future<void> _completeRoute() async {
     final deliveryProvider = context.read<DeliveryProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final driverId = authProvider.firebaseUser!.uid;
 
     // Cancelar streams antes del cleanup para evitar errores en listeners
     await _distanceSub?.cancel();
@@ -310,6 +325,12 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       'status': RouteStatus.completed.name,
       'completedAt': FieldValue.serverTimestamp(),
     });
+
+    // Marcar `status='completed'` y limpiar el doc `driver_tracking/{driverId}`
+    // para que el panel web deje de mostrar al conductor en vivo.
+    final trackingService = TrackingService();
+    await trackingService.setRouteCompleted(driverId: driverId, routeId: widget.routeId);
+    await trackingService.clearTracking(driverId);
 
     await deliveryProvider.stopRouteTracking();
     if (!_navigatorCleaned) {
@@ -648,6 +669,36 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       GoogleMapsNavigator.stopGuidance();
       GoogleMapsNavigator.cleanup();
     }
+    // Limpiar el documento de tracking de Firestore al salir de la pantalla
+    // (por pop, back, kill, etc.) para que el panel web deje de mostrar
+    // al conductor como "en vivo".
+    // Es idempotente: si ya se llamó a setRouteCompleted() o clearTracking()
+    // no causa error en Firestore.
+    _limpiarTrackingAlSalir();
     super.dispose();
+  }
+
+  /// Borra el doc `driver_tracking/{driverId}` de Firestore como red de
+  /// seguridad al descartar esta pantalla. Se ejecuta en `dispose()` para
+  /// cubrir los tres caminos:
+  ///   1. Usuario termina la ruta con `_completeRoute()` → ya marcó
+  ///      `status='completed'`, aquí lo borramos definitivamente.
+  ///   2. Usuario hace pop/back antes de completar → el doc queda con
+  ///      location + routeId sin status, aquí lo borramos.
+  ///   3. La app se cierra por OS (kill, low memory) → dispose() no se
+  ///      llama en ese caso; el panel web lo cubre con el filtro de
+  ///      tracking obsoleto (>5 min sin actualización).
+  Future<void> _limpiarTrackingAlSalir() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final driverId = authProvider.firebaseUser?.uid;
+      if (driverId == null || driverId.isEmpty) return;
+
+      final trackingService = TrackingService();
+      await trackingService.clearTracking(driverId);
+    } catch (e) {
+      // En dispose() no podemos mostrar UI; el fallo queda en logs.
+      debugPrint('No se pudo limpiar driver_tracking al salir: $e');
+    }
   }
 }

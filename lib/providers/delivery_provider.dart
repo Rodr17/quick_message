@@ -498,10 +498,23 @@ class DeliveryProvider extends ChangeNotifier {
     return _trackingService.getDriverLocationStream(driverId);
   }
 
-  // Marcar llegada a una entrega
-  Future<bool> markArrival(String driverId, String deliveryId) async {
+  // Marcar llegada a una entrega.
+  //
+  // Acepta las coordenadas de la entrega para que el panel web muestre
+  // al conductor exactamente ahí (no donde estaba el GPS antes).
+  Future<bool> markArrival(
+    String driverId,
+    String deliveryId, {
+    double? lat,
+    double? lng,
+  }) async {
     try {
-      await _trackingService.markArrival(driverId: driverId, deliveryId: deliveryId);
+      await _trackingService.markArrival(
+        driverId: driverId,
+        deliveryId: deliveryId,
+        deliveryLat: lat,
+        deliveryLng: lng,
+      );
       notifyListeners();
       return true;
     } catch (e) {
@@ -511,10 +524,23 @@ class DeliveryProvider extends ChangeNotifier {
     }
   }
 
-  // Marcar salida de una entrega
-  Future<bool> markDeparture(String driverId, String deliveryId) async {
+  // Marcar salida de una entrega.
+  //
+  // Si se pasa la siguiente entrega, actualiza la posición GPS para que
+  // el panel muestre al conductor moviéndose hacia el siguiente destino.
+  Future<bool> markDeparture(
+    String driverId,
+    String deliveryId, {
+    double? nextLat,
+    double? nextLng,
+  }) async {
     try {
-      await _trackingService.markDeparture(driverId: driverId, deliveryId: deliveryId);
+      await _trackingService.markDeparture(
+        driverId: driverId,
+        deliveryId: deliveryId,
+        nextLat: nextLat,
+        nextLng: nextLng,
+      );
       notifyListeners();
       return true;
     } catch (e) {

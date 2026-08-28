@@ -35,8 +35,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
       if (_deliveryTypeFilter != null && d.deliveryType != _deliveryTypeFilter) return false;
       if (_debtorFilter != null &&
           _debtorFilter!.isNotEmpty &&
-          !d.debtorName.toLowerCase().contains(_debtorFilter!.toLowerCase()))
+          !d.debtorName.toLowerCase().contains(_debtorFilter!.toLowerCase())) {
         return false;
+      }
       return true;
     }).toList();
   }

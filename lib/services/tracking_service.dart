@@ -80,28 +80,59 @@ class TrackingService {
     }
   }
 
-  /// Marca que el conductor llegó a un destino
-  Future<void> markArrival({required String driverId, required String deliveryId}) async {
+  /// Marca que el conductor llegó a un destino.
+  ///
+  /// Si se pasan las coordenadas de la entrega, también las guarda en el
+  /// doc de tracking para que el panel web muestre al conductor EN la
+  /// entrega (no donde estaba el GPS antes de llegar). Esto es importante
+  /// porque la Navigation SDK de Google detecta la llegada por la ruta
+  /// (no por GPS exacto), y el GPS puede tener 30-50m de error.
+  Future<void> markArrival({
+    required String driverId,
+    required String deliveryId,
+    double? deliveryLat,
+    double? deliveryLng,
+  }) async {
     try {
-      await _firestore.collection('driver_tracking').doc(driverId).update({
+      final update = <String, dynamic>{
         'currentDeliveryId': deliveryId,
         'status': 'arrived',
         'arrivedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      // Si tenemos las coordenadas de la entrega, sobrescribimos la
+      // posición GPS con la posición exacta de la entrega para que
+      // el panel web muestre al conductor exactamente ahí.
+      if (deliveryLat != null && deliveryLng != null) {
+        update['latitude'] = deliveryLat;
+        update['longitude'] = deliveryLng;
+      }
+      await _firestore.collection('driver_tracking').doc(driverId).update(update);
     } catch (e) {
       debugPrint('Error marcando llegada: $e');
     }
   }
 
-  /// Marca que el conductor salió de un destino (completó entrega)
-  Future<void> markDeparture({required String driverId, required String deliveryId}) async {
+  /// Marca que el conductor salió de un destino (completó entrega).
+  /// Si se pasan coordenadas de la siguiente entrega, las guarda como
+  /// posición actual para que el panel muestre la transición.
+  Future<void> markDeparture({
+    required String driverId,
+    required String deliveryId,
+    double? nextLat,
+    double? nextLng,
+  }) async {
     try {
-      await _firestore.collection('driver_tracking').doc(driverId).update({
+      final update = <String, dynamic>{
         'lastDeliveryId': deliveryId,
         'currentDeliveryId': null,
         'status': 'en_route',
         'departedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (nextLat != null && nextLng != null) {
+        update['latitude'] = nextLat;
+        update['longitude'] = nextLng;
+      }
+      await _firestore.collection('driver_tracking').doc(driverId).update(update);
     } catch (e) {
       debugPrint('Error marcando salida: $e');
     }
