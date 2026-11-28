@@ -13,12 +13,16 @@ import 'providers/auth_provider.dart';
 import 'providers/delivery_provider.dart';
 import 'providers/faq_provider.dart';
 import 'services/analytics_service.dart';
+import 'utils/firestore_client.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Inicializar Firebase con timeout corto para no bloquear mucho
   await _initializeFirebaseFast();
+
+  // Inicializar Firestore con el databaseId correcto para este proyecto
+  await _initializeFirestore();
 
   // Inicializar Analytics y Performance
   AnalyticsService.instance.init();
@@ -45,6 +49,15 @@ Future<void> _initializeFirebaseFast() async {
   } catch (e) {
     debugPrint('⚠️ Firebase no disponible: ${e.toString().substring(0, 100)}');
     // Continuar sin Firebase - los providers lo manejarán
+  }
+}
+
+Future<void> _initializeFirestore() async {
+  try {
+    await FirestoreClient.init();
+    debugPrint('✅ Firestore listo (databaseId=default)');
+  } catch (e) {
+    debugPrint('⚠️ Firestore init error: $e');
   }
 }
 

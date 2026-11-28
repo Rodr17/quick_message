@@ -2,6 +2,7 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_client.dart';
 
 /// Función para subir datos de prueba a Firestore
 /// Copia esta función en cualquier widget y ejecútala después de hacer login
@@ -17,7 +18,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 /// ```
 Future<void> uploadTestDataToFirestore(BuildContext context) async {
   try {
-    final firestore = FirebaseFirestore.instance;
+    final firestore = FirestoreClient.instance;
 
     // Mostrar loading
     if (context.mounted) {

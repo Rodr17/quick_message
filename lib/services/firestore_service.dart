@@ -1,10 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/delivery.dart';
 import '../models/payment.dart';
+import '../utils/firestore_client.dart';
 import 'analytics_service.dart';
 
 class FirestoreService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseFirestore _firestore = FirestoreClient.instance;
 
   // ==================== DELIVERIES ====================
 

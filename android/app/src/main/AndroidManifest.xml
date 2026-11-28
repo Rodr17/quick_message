@@ -16,7 +16,7 @@
         <!-- Google Maps API Key -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="AIzaSyCbFcqgxMwqlnqscFQT8rr2anj61i6X6tQ"/>
+            android:value="AIzaSyA8oDSIfBgEula-2uF8A4py9cHkGdeR9tA"/>
         
         <!-- Servicios de Firebase habilitados en release.
              En debug se desactivan via src/debug/AndroidManifest.xml -->

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_polyline_points/flutter_polyline_points.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../config/firebase_config.dart';
+import '../utils/android_signature.dart';
 
 /// Servicio para interactuar con Google Maps APIs (Directions, Distance Matrix, etc.)
 ///
@@ -15,7 +16,16 @@ import '../config/firebase_config.dart';
 ///
 /// Nota: El tráfico en tiempo real solo está disponible para modo 'driving'
 class GoogleMapsService {
-  final Dio _dio = Dio();
+  // Agrega X-Android-Package / X-Android-Cert: la API key está restringida a la app.
+  final Dio _dio = Dio()
+    ..interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          options.headers.addAll(await AndroidSignature.mapsHeaders());
+          handler.next(options);
+        },
+      ),
+    );
 
   /// Obtiene la API Key según la plataforma
   String get _apiKey {

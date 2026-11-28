@@ -1,119 +1,130 @@
 rules_version = '2';
 
+// Reglas mínimas de producción (quick-message-dc139, base "default").
+//
+// Principios:
+//  - Todo lo no listado está denegado.
+//  - El panel web y las Cloud Functions usan cuenta de servicio (Admin SDK):
+//    NO pasan por estas reglas. Estas reglas solo aplican a la app móvil.
+//  - Cada transición de la app solo puede tocar los campos que esa
+//    operación necesita (affectedKeys().hasOnly).
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Users collection - solo el dueño puede leer/escribir
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function deliveryOf(deliveryId) {
+      return get(/databases/$(database)/documents/deliveries/$(deliveryId)).data;
+    }
+
+    // Campos que solo puede tocar el panel (Admin SDK).
+    function privilegedUserFields() {
+      return ['isAdmin', 'role', 'rol', 'disabled', 'activo'];
+    }
+
+    // ===== USUARIOS (perfil del conductor) =====
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    
-    match /faqs/{faqId} {
-      allow read: if request.auth != null;
-      allow write;
-    }
-    
-    // Deliveries collection
-    match /deliveries/{deliveryId} {
-      // Cualquier usuario autenticado puede leer
-      allow read: if request.auth != null;
-      
-      // Solo pueden escribir según estas reglas:
-      allow update: if request.auth != null && (
-        // 1. ACEPTAR ENTREGA: disponible → pendiente
-        (resource.data.status == 'disponible' && 
-         request.resource.data.status == 'pendiente' && 
-         request.resource.data.driverId == request.auth.uid) ||
-        
-        // 2. INICIAR RUTA: pendiente → enRuta (conductor es dueño)
-        (resource.data.status == 'pendiente' && 
-         request.resource.data.status == 'enRuta' &&
-         resource.data.driverId == request.auth.uid) ||
-        
-        // 3. COMPLETAR ENTREGA: enRuta → entregada (conductor es dueño)
-        (resource.data.status == 'enRuta' && 
-         request.resource.data.status == 'entregada' &&
-         resource.data.driverId == request.auth.uid) ||
-        
-        // 4. ACTUALIZAR CAMPOS DE RUTA (routeId, routeOrder) - conductor es dueño
-        (resource.data.driverId == request.auth.uid &&
-         request.resource.data.status == resource.data.status)
-      );
-      
-      // Admin puede crear nuevas entregas (implementar más adelante)
-      allow create: if request.auth != null;
-    }
-    
-    // Payments collection
-    match /payments/{paymentId} {
-      // Los conductores pueden ver sus propios pagos
-      allow read: if request.auth != null && 
-                     resource.data.driverId == request.auth.uid;
-      
-      // Solo el sistema puede crear/actualizar pagos
-      allow write: if request.auth != null;
-    }
-    
-    // Códigos de verificación - ABIERTO para desarrollo
-    match /password_reset_codes/{email} {
-    	// MODO DESARROLLO: Permitir todas las operaciones
-      // En producción, cambiar a Cloud Functions only
-      allow read, write, update, delete: if true;
-    }
-    
-    // Solicitudes de cambio de contraseña
-    match /password_change_requests/{requestId} {
-      // MODO DESARROLLO: Permitir crear solicitudes
-      // En producción, cambiar a Cloud Functions only
-      
-      // Crear: Cualquiera puede solicitar
-      allow create: if true;
-      
-      // Leer, Actualizar, Eliminar: Restringido
-      allow read, update, delete: if false;
-    }
-    
-    // RATE LIMITING
-    match /rate_limits/{email} {
-      // Todo manejado por Cloud Functions
-      allow read, write: if false;
-    }
-    
-    // LOGS DE EMAIL
-    match /email_logs/{logId} {
-      // Leer: Admins solamente (puedes agregar un campo isAdmin en users)
-      allow read: if request.auth != null && 
-                    get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
-      
-      // Escribir: SOLO Cloud Functions
-      allow write: if false;
-    }
-    
-    // DRIVER ROUTES (rutas de conductores)
-    match /driver_routes/{routeId} {
-      // Leer: El conductor dueño de la ruta
-      allow read: if request.auth != null && 
-                     resource.data.driverId == request.auth.uid;
-      
-      // Crear: El conductor puede crear su propia ruta
-      allow create: if request.auth != null && 
-                       request.resource.data.driverId == request.auth.uid;
-      
-      // Actualizar: Solo el conductor dueño puede actualizar estado
-      allow update: if request.auth != null && 
-                       resource.data.driverId == request.auth.uid;
-      
-      // Eliminar: No permitir
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny(privilegedUserFields());
+      allow update: if isSignedIn() && request.auth.uid == userId
+        && !changedKeys().hasAny(privilegedUserFields());
       allow delete: if false;
     }
-    
-    // DRIVER TRACKING (ubicación en tiempo real)
+
+    // ===== PREGUNTAS FRECUENTES (solo lectura; se administran desde el panel) =====
+    match /faqs/{faqId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ===== ENTREGAS =====
+    // Las entregas las crea el panel (importador). La app solo hace transiciones.
+    match /deliveries/{deliveryId} {
+      allow read: if isSignedIn();
+      allow create, delete: if false;
+
+      allow update: if isSignedIn() && (
+        // 1. Aceptar: disponible → pendiente, asignándose a sí mismo
+        (resource.data.status == 'disponible'
+          && request.resource.data.status == 'pendiente'
+          && request.resource.data.driverId == request.auth.uid
+          && changedKeys().hasOnly(['status', 'driverId', 'acceptedAt']))
+        ||
+        // 2. Iniciar ruta: pendiente → enRuta
+        (resource.data.driverId == request.auth.uid
+          && resource.data.status == 'pendiente'
+          && request.resource.data.status == 'enRuta'
+          && changedKeys().hasOnly(['status']))
+        ||
+        // 3. Completar: enRuta → entregada
+        (resource.data.driverId == request.auth.uid
+          && resource.data.status == 'enRuta'
+          && request.resource.data.status == 'entregada'
+          && changedKeys().hasOnly(['status', 'completedAt', 'completion']))
+        ||
+        // 4. Orden de ruta (generar / reoptimizar), sin cambiar estado
+        (resource.data.driverId == request.auth.uid
+          && changedKeys().hasOnly(['routeId', 'routeOrder', 'status'])
+          && request.resource.data.status == resource.data.status)
+      );
+    }
+
+    // ===== PAGOS =====
+    // Provisional (fase 3 los moverá al servidor): el conductor solo puede
+    // registrar un pago pendiente de SU entrega ya entregada y por el monto
+    // que tiene la entrega. No puede modificarlos ni marcarlos como pagados.
+    match /payments/{paymentId} {
+      allow read: if isSignedIn() && resource.data.driverId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.paidAt == null
+        && request.resource.data.keys().hasOnly(
+             ['deliveryId', 'driverId', 'amount', 'deliveryType', 'status', 'createdAt', 'paidAt'])
+        && deliveryOf(request.resource.data.deliveryId).driverId == request.auth.uid
+        && deliveryOf(request.resource.data.deliveryId).status == 'entregada'
+        && request.resource.data.amount == deliveryOf(request.resource.data.deliveryId).get('payment', 0);
+
+      allow update, delete: if false;
+    }
+
+    // ===== RUTAS DEL CONDUCTOR =====
+    match /driver_routes/{routeId} {
+      allow read: if isSignedIn() && resource.data.driverId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.driverId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.driverId == request.auth.uid
+        && request.resource.data.driverId == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // ===== UBICACIÓN EN VIVO =====
     match /driver_tracking/{driverId} {
-      // Leer: Cualquier usuario autenticado (para ver tracking)
-      allow read: if request.auth != null;
-      
-      // Escribir: Solo el conductor puede actualizar su propia ubicación
-      allow write: if request.auth != null && 
-                      request.auth.uid == driverId;
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == driverId;
+    }
+
+    // ===== SOLO SERVIDOR (Cloud Functions / panel) =====
+    match /password_reset_codes/{email} {
+      allow read, write: if false;
+    }
+    match /password_change_requests/{requestId} {
+      allow read, write: if false;
+    }
+    match /rate_limits/{email} {
+      allow read, write: if false;
+    }
+    match /email_logs/{logId} {
+      allow read, write: if false;
     }
   }
 }

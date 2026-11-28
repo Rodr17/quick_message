@@ -62,9 +62,11 @@ GoRouter createAppRouter(AuthProvider authProvider) {
       GoRoute(
         path: '/forgot-password-step3',
         name: 'forgot-password-step3',
+        // Requiere el token del paso 2; sin él se regresa al inicio del flujo.
+        redirect: (context, state) => state.extra is ForgotPasswordStep3Args ? null : '/forgot-password-step1',
         builder: (context, state) {
-          final email = state.extra as String? ?? '';
-          return ForgotPasswordStep3Screen(email: email);
+          final args = state.extra as ForgotPasswordStep3Args;
+          return ForgotPasswordStep3Screen(email: args.email, resetToken: args.resetToken);
         },
       ),
       GoRoute(path: '/home', name: 'home', builder: (context, state) => const HomeScreen()),

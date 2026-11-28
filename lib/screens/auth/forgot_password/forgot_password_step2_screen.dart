@@ -8,6 +8,7 @@ import '../../../config/app_text_styles.dart';
 import '../../../config/app_spacing.dart';
 import '../../../widgets/common/gradient_button.dart';
 import '../../../services/password_reset_service.dart';
+import 'forgot_password_step3_screen.dart' show ForgotPasswordStep3Args;
 
 class ForgotPasswordStep2Screen extends StatefulWidget {
   final String email;
@@ -60,13 +61,16 @@ class _ForgotPasswordStep2ScreenState extends State<ForgotPasswordStep2Screen> {
     setState(() => _isLoading = true);
 
     try {
-      // Verificar el código
-      await _passwordResetService.verifyCode(widget.email, _pinController.text);
+      // Verificar el código: el servidor devuelve un token de un solo uso
+      final resetToken = await _passwordResetService.verifyCode(widget.email, _pinController.text);
 
       if (!mounted) return;
 
       // Navegar al paso 3
-      context.pushNamed('forgot-password-step3', extra: widget.email);
+      context.pushNamed(
+        'forgot-password-step3',
+        extra: ForgotPasswordStep3Args(email: widget.email, resetToken: resetToken),
+      );
     } catch (e) {
       if (!mounted) return;
 

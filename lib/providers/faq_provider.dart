@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/faq_item.dart';
+import '../utils/firestore_client.dart';
 
 class FaqProvider extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseFirestore _firestore = FirestoreClient.instance;
 
   List<FaqItem> _faqs = [];
   List<FaqItem> _filteredFaqs = [];

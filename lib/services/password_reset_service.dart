@@ -1,92 +1,82 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
 
+/// Recuperación de contraseña vía Cloud Functions (callables).
+///
+/// Toda la lógica vive en el servidor (`functions/index.js`): la app nunca
+/// lee ni escribe `password_reset_codes`, y la contraseña nueva no se guarda
+/// en Firestore.
 class PasswordResetService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseFunctions _functions = FirebaseFunctions.instance;
 
-  /// Envía código de verificación usando Cloud Function callable
+  /// Paso 1: envía el código de verificación al correo.
   Future<void> sendVerificationCode(String email) async {
-    final String emailKey = email.toLowerCase();
-
-    try {
-      // Llamar directamente a la Cloud Function
-      final result = await _functions.httpsCallable('sendPasswordResetCode').call({'email': emailKey});
-
-      if (result.data['success'] != true) {
-        throw Exception('Error al enviar código');
-      }
-    } on FirebaseFunctionsException catch (e) {
-      // Errores específicos de Cloud Functions
-      if (e.code == 'not-found') {
-        throw Exception('Este correo no está registrado');
-      } else if (e.code == 'invalid-argument') {
-        throw Exception('Formato de email inválido');
-      } else {
-        throw Exception('Error al enviar código: ${e.message}');
-      }
-    } catch (e) {
-      // Otros errores
-      throw Exception('Error de conexión. Intenta nuevamente.');
-    }
+    await _call('sendPasswordResetCode', {'email': _normalize(email)});
   }
 
-  /// Reenvía código de verificación
-  Future<void> resendVerificationCode(String email) async {
-    await sendVerificationCode(email);
+  /// Reenvía el código (genera uno nuevo e invalida el anterior).
+  Future<void> resendVerificationCode(String email) => sendVerificationCode(email);
+
+  /// Paso 2: valida el código y devuelve el token para el paso 3.
+  Future<String> verifyCode(String email, String code) async {
+    final data = await _call('verifyPasswordResetCode', {'email': _normalize(email), 'code': code.trim()});
+    final token = data['resetToken'];
+    if (token is! String || token.isEmpty) {
+      throw PasswordResetException('No se pudo verificar el código. Intenta nuevamente.');
+    }
+    return token;
   }
 
-  /// Verifica el código ingresado por el usuario
-  Future<bool> verifyCode(String email, String code) async {
-    final String emailKey = email.toLowerCase();
-
-    try {
-      final docSnapshot = await _firestore.collection('password_reset_codes').doc(emailKey).get();
-
-      if (!docSnapshot.exists) {
-        throw Exception('Código expirado o inválido');
-      }
-
-      final data = docSnapshot.data()!;
-      final storedCode = data['code'] as String;
-      final expiresAt = (data['expiresAt'] as Timestamp).toDate();
-
-      if (DateTime.now().isAfter(expiresAt)) {
-        throw Exception('El código ha expirado');
-      }
-
-      if (storedCode != code) {
-        throw Exception('Código incorrecto. Verifica e intenta nuevamente.');
-      }
-
-      // Marcar como verificado
-      await _firestore.collection('password_reset_codes').doc(emailKey).update({'verified': true});
-
-      return true;
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// Cambia la contraseña (crea solicitud de cambio)
-  Future<void> changePassword(String email, String newPassword) async {
-    final String emailKey = email.toLowerCase();
-
-    // Verificar que existe un código verificado
-    final codeDoc = await _firestore.collection('password_reset_codes').doc(emailKey).get();
-
-    if (!codeDoc.exists || codeDoc.data()?['verified'] != true) {
-      throw Exception('Debes verificar el código primero');
-    }
-
-    // Crear solicitud de cambio de contraseña
-    await _firestore.collection('password_change_requests').add({
-      'email': emailKey,
+  /// Paso 3: cambia la contraseña. Solo regresa cuando el cambio ya se aplicó.
+  Future<void> changePassword({required String email, required String resetToken, required String newPassword}) async {
+    await _call('confirmPasswordReset', {
+      'email': _normalize(email),
+      'resetToken': resetToken,
       'newPassword': newPassword,
-      'requestedAt': FieldValue.serverTimestamp(),
     });
-
-    // Esperar un momento para que se procese
-    await Future.delayed(const Duration(seconds: 2));
   }
+
+  String _normalize(String email) => email.trim().toLowerCase();
+
+  Future<Map<String, dynamic>> _call(String name, Map<String, dynamic> payload) async {
+    try {
+      final result = await _functions.httpsCallable(name).call(payload);
+      final data = result.data;
+      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint('🔴 $name: ${e.code} - ${e.message} - ${e.details}');
+      throw PasswordResetException(_messageFor(e));
+    } catch (e) {
+      debugPrint('🔴 $name: $e');
+      throw PasswordResetException('Error de conexión. Verifica tu internet e intenta nuevamente.');
+    }
+  }
+
+  /// Los errores de negocio traen `details.reason` desde el servidor. Si no lo
+  /// traen, el error viene de la infraestructura (p. ej. función no
+  /// desplegada → `not-found`) y NO debe confundirse con "correo no registrado".
+  String _messageFor(FirebaseFunctionsException e) {
+    final details = e.details;
+    final reason = details is Map ? details['reason'] : null;
+
+    if (reason is String && e.message != null && e.message!.isNotEmpty) {
+      return e.message!;
+    }
+
+    switch (e.code) {
+      case 'unavailable':
+      case 'deadline-exceeded':
+        return 'Error de conexión. Verifica tu internet e intenta nuevamente.';
+      default:
+        return 'El servicio de recuperación no está disponible en este momento. Intenta más tarde.';
+    }
+  }
+}
+
+class PasswordResetException implements Exception {
+  final String message;
+  PasswordResetException(this.message);
+
+  @override
+  String toString() => message;
 }

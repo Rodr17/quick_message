@@ -8,10 +8,19 @@ import '../../../widgets/common/gradient_button.dart';
 import '../../../widgets/common/custom_input_field.dart';
 import '../../../services/password_reset_service.dart';
 
-class ForgotPasswordStep3Screen extends StatefulWidget {
-  final String? email;
+/// Datos que el paso 2 entrega al paso 3 tras verificar el código.
+class ForgotPasswordStep3Args {
+  final String email;
+  final String resetToken;
 
-  const ForgotPasswordStep3Screen({super.key, this.email});
+  const ForgotPasswordStep3Args({required this.email, required this.resetToken});
+}
+
+class ForgotPasswordStep3Screen extends StatefulWidget {
+  final String email;
+  final String resetToken;
+
+  const ForgotPasswordStep3Screen({super.key, required this.email, required this.resetToken});
 
   @override
   State<ForgotPasswordStep3Screen> createState() => _ForgotPasswordStep3ScreenState();
@@ -37,8 +46,12 @@ class _ForgotPasswordStep3ScreenState extends State<ForgotPasswordStep3Screen> {
     setState(() => _isLoading = true);
 
     try {
-      // Cambiar contraseña usando Cloud Functions
-      await _passwordResetService.changePassword(widget.email ?? '', _passwordController.text);
+      // Cambiar contraseña usando Cloud Functions (regresa cuando ya se aplicó)
+      await _passwordResetService.changePassword(
+        email: widget.email,
+        resetToken: widget.resetToken,
+        newPassword: _passwordController.text,
+      );
 
       if (!mounted) return;
 

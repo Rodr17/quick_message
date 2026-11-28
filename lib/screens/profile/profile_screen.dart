@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../providers/delivery_provider.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 import '../../config/app_colors.dart';
@@ -350,6 +351,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     child: ElevatedButton(
                       onPressed: () async {
+                        // Cancelar listeners de Firestore ANTES de cerrar sesión:
+                        // con las reglas cerradas, un listener vivo sin sesión
+                        // falla con PERMISSION_DENIED.
+                        await context.read<DeliveryProvider>().resetForSignOut();
                         await authProvider.signOut();
                         if (context.mounted) {
                           context.goNamed('login');

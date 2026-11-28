@@ -9,6 +9,6 @@ class FirebaseConfig {
   static const String appId = 'YOUR_APP_ID';
 
   // Google Maps API Keys
-  static const String googleMapsAndroidApiKey = 'AIzaSyCbFcqgxMwqlnqscFQT8rr2anj61i6X6tQ';
+  static const String googleMapsAndroidApiKey = 'AIzaSyA8oDSIfBgEula-2uF8A4py9cHkGdeR9tA';
   static const String googleMapsIosApiKey = 'AIzaSyA8NFQzOMBUo-5mtiYxdDjMOrrupkCXgZ4';
 }

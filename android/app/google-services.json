@@ -1,30 +1,30 @@
 {
   "project_info": {
-    "project_number": "629738681133",
-    "project_id": "app-d2d-qm",
-    "storage_bucket": "app-d2d-qm.firebasestorage.app"
+    "project_number": "57072101570",
+    "project_id": "quick-message-dc139",
+    "storage_bucket": "quick-message-dc139.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:629738681133:android:c7b32a55368c8e352799a4",
+        "mobilesdk_app_id": "1:57072101570:android:4d889ccf703e1ad207335b",
         "android_client_info": {
-          "package_name": "com.example.quick_message"
+          "package_name": "com.burojuridico.quickmessage"
         }
       },
       "oauth_client": [
         {
-          "client_id": "629738681133-sa8s6vt2f13e2jl784tv58ukmhs938gu.apps.googleusercontent.com",
+          "client_id": "57072101570-nhu547c492fephq81aechj80qtl32uot.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.example.quick_message",
-            "certificate_hash": "b8d2e3ceaf8ab243071e6fb419baa224e33fba09"
+            "package_name": "com.burojuridico.quickmessage",
+            "certificate_hash": "783c26501ae18c966519710c32c750289dad4e6b"
           }
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyBmpb1QlemsUpYIIPIbK1wvj31fs94-0mM"
+          "current_key": "AIzaSyA8oDSIfBgEula-2uF8A4py9cHkGdeR9tA"
         }
       ],
       "services": {

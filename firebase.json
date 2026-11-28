@@ -1,7 +1,6 @@
 {
   "firestore": {
-    "database": "(default)",
-    "location": "nam5",
+    "database": "default",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
@@ -15,7 +14,11 @@
         ".git",
         "firebase-debug.log",
         "firebase-debug.*.log",
-        "*.local"
+        "*.local",
+        "bun.lock",
+        "serviceAccountKey.json",
+        "create_test_user.js",
+        "import_data_deliveries_test.js"
       ],
       "predeploy": []
     }

@@ -8,6 +8,7 @@ import 'package:google_navigation_flutter/google_navigation_flutter.dart';
 import 'package:quick_message/config/app_spacing.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
+import '../../utils/firestore_client.dart';
 import '../../providers/delivery_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
@@ -59,7 +60,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
     try {
       // 1. Cargar ruta desde Firestore
-      final routeDoc = await FirebaseFirestore.instance.collection('driver_routes').doc(widget.routeId).get();
+      final routeDoc = await FirestoreClient.instance.collection('driver_routes').doc(widget.routeId).get();
 
       if (!routeDoc.exists || !mounted) {
         if (mounted) Navigator.pop(context);
@@ -70,7 +71,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
       // 2. Cargar entregas preservando el orden optimizado
       final deliveryDocs = await Future.wait(
-        route.deliveryIds.map((id) => FirebaseFirestore.instance.collection('deliveries').doc(id).get()),
+        route.deliveryIds.map((id) => FirestoreClient.instance.collection('deliveries').doc(id).get()),
       );
       final deliveryMap = {for (final doc in deliveryDocs.where((d) => d.exists)) doc.id: doc};
       final allDeliveries = route.deliveryIds
@@ -321,7 +322,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     await _distanceSub?.cancel();
     _distanceSub = null;
 
-    await FirebaseFirestore.instance.collection('driver_routes').doc(widget.routeId).update({
+    await FirestoreClient.instance.collection('driver_routes').doc(widget.routeId).update({
       'status': RouteStatus.completed.name,
       'completedAt': FieldValue.serverTimestamp(),
     });

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/user.dart';
@@ -93,7 +94,16 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      final msg = e.toString();
+      // Si la cuenta ya fue creada en un intento anterior pero el perfil
+      // en Firestore falló, permitimos continuar usando la sesión actual.
+      if (msg.contains('email-already-in-use') && _authService.currentUser != null) {
+        _firebaseUser = _authService.currentUser;
+        _errorMessage = null;
+        notifyListeners();
+        return true;
+      }
+      _errorMessage = msg;
       notifyListeners();
       return false;
     }
@@ -105,7 +115,12 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _authService.createUserDocument(user);
+      await _authService.createUserDocument(user)
+          .timeout(const Duration(seconds: 15), onTimeout: () {
+        throw TimeoutException(
+          'No se pudo guardar el perfil en Firestore. Verifica que la base de datos exista en Firebase Console y que tu conexión sea estable.',
+        );
+      });
       _appUser = user;
       _isLoading = false;
       notifyListeners();

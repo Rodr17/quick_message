@@ -2,11 +2,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
+import '../utils/firestore_client.dart';
 import 'location_service.dart';
 
 /// Servicio para tracking en tiempo real de conductores (tipo Uber)
 class TrackingService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseFirestore _firestore = FirestoreClient.instance;
   final LocationService _locationService = LocationService();
 
   StreamSubscription<Position>? _locationSubscription;

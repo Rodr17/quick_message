@@ -9,6 +9,7 @@ import '../services/location_service.dart';
 import '../services/route_optimization_service.dart';
 import '../services/tracking_service.dart';
 import '../services/analytics_service.dart';
+import '../utils/firestore_client.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class DeliveryProvider extends ChangeNotifier {
@@ -16,7 +17,7 @@ class DeliveryProvider extends ChangeNotifier {
   final LocationService _locationService = LocationService();
   final RouteOptimizationService _routeOptimizationService = RouteOptimizationService();
   final TrackingService _trackingService = TrackingService();
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseFirestore _firestore = FirestoreClient.instance;
 
   List<Delivery> _availableDeliveries = [];
   List<Delivery> _assignedDeliveries = [];
@@ -346,10 +347,35 @@ class DeliveryProvider extends ChangeNotifier {
           },
           onError: (error) {
             debugPrint('❌ ERROR al cargar entregas pendientes: $error');
+            // Un stream de Firestore que emite error queda cerrado. Se descarta
+            // para que la siguiente llamada (p. ej. tras volver a iniciar
+            // sesión) cree uno nuevo en lugar de reutilizar uno muerto.
+            _pendingDeliveriesSubscription?.cancel();
+            _pendingDeliveriesSubscription = null;
+            _currentDriverId = null;
             _errorMessage = 'Error al cargar entregas pendientes: $error';
             notifyListeners();
           },
         );
+  }
+
+  /// Limpia el estado del conductor al cerrar sesión: cancela listeners y
+  /// borra listas para que el siguiente usuario no vea datos del anterior.
+  Future<void> resetForSignOut() async {
+    await _pendingDeliveriesSubscription?.cancel();
+    _pendingDeliveriesSubscription = null;
+    _currentDriverId = null;
+    await _trackingService.stopTracking();
+    _availableDeliveries = [];
+    _assignedDeliveries = [];
+    _completedDeliveries = [];
+    _pendingDeliveries = [];
+    _allDriverDeliveries = [];
+    _driverPayments = [];
+    _selectedDelivery = null;
+    _activeRoute = null;
+    _errorMessage = null;
+    notifyListeners();
   }
 
   // Generar ruta optimizada con las entregas pendientes

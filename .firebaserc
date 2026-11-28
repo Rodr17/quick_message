@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "app-d2d-qm"
+    "default": "app-d2d-qm",
+    "dev": "app-d2d-qm",
+    "prod": "quick-message-dc139"
   }
 }

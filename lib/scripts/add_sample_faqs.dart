@@ -4,12 +4,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../utils/firestore_client.dart';
 
 void main() async {
   // Inicializar Firebase
   await Firebase.initializeApp();
+  await FirestoreClient.init();
 
-  final firestore = FirebaseFirestore.instance;
+  final firestore = FirestoreClient.instance;
   final faqsCollection = firestore.collection('faqs');
 
   final sampleFaqs = [
