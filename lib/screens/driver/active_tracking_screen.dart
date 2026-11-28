@@ -251,6 +251,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     try {
       final currentId = _currentDelivery!.id;
       final currentIndex = _activeRoute!.deliveries.indexWhere((d) => d.id == currentId);
+      final driverId = context.read<AuthProvider>().firebaseUser!.uid;
 
       // Marcar como entregada localmente
       final updatedDeliveries = _activeRoute!.deliveries.map((d) {
@@ -264,7 +265,24 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       final isLastStop = currentIndex == _activeRoute!.deliveries.length - 1;
       if (!isLastStop) {
         await GoogleMapsNavigator.continueToNextDestination();
+        // La nueva ruta termina la simulación anterior: si estaba activa,
+        // se reanuda sobre el siguiente tramo (antes el conductor "se quedaba
+        // quieto" aunque el botón indicara que seguía simulando).
+        if (_isSimulating) {
+          await GoogleMapsNavigator.simulator.simulateLocationsAlongExistingRouteWithOptions(
+            SimulationOptions(speedMultiplier: _simSpeed),
+          );
+        }
       }
+
+      // Persistir el avance de la ruta y regresar el seguimiento a "en ruta"
+      // (no se espera: un fallo de red no debe bloquear al conductor).
+      FirestoreClient.instance
+          .collection('driver_routes')
+          .doc(widget.routeId)
+          .update({'currentDeliveryIndex': currentIndex + 1})
+          .catchError((Object e) => debugPrint('No se pudo guardar el avance de la ruta: $e'));
+      TrackingService().markDeparture(driverId: driverId, deliveryId: currentId);
 
       final remainingDeliveries = updatedDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
 

@@ -55,7 +55,8 @@ class _ForgotPasswordStep3ScreenState extends State<ForgotPasswordStep3Screen> {
 
       if (!mounted) return;
 
-      // Mostrar dialog de éxito
+      // Apagar el indicador de carga antes de mostrar el diálogo de éxito
+      setState(() => _isLoading = false);
       _showSuccessDialog();
     } catch (e) {
       if (!mounted) return;

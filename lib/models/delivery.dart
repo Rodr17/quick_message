@@ -85,11 +85,19 @@ class Delivery {
       deadline: data['deadline'] != null ? (data['deadline'] as Timestamp).toDate() : DateTime.parse('0000-01-01'),
       payment: (data['payment'] ?? 00.0).toDouble(),
       distance: data['distance'] != null ? (data['distance'] as num).toDouble() : null,
-      createdAt: data['createdAt'] != null ? (data['createdAt'] as Timestamp).toDate() : DateTime.now(),
+      // El importador del panel aún no escribe createdAt: se usa la fecha de
+      // aceptación/asignación como respaldo para no inventar "ahora".
+      createdAt: _fecha(data['createdAt']) ?? _fecha(data['acceptedAt']) ?? _fecha(data['assignedAt']) ?? DateTime.now(),
       routeOrder: data['routeOrder'],
       routeId: data['routeId'],
     );
   }
+
+  static DateTime? _fecha(dynamic valor) => valor is Timestamp ? valor.toDate() : null;
+
+  /// Cuándo quedó asignada al conductor: aceptación en la app o asignación
+  /// desde el panel; si no hay ninguna, la fecha de creación.
+  DateTime get assignedDate => acceptedAt ?? assignedAt ?? createdAt;
 
   Map<String, dynamic> toFirestore() {
     return {

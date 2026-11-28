@@ -233,7 +233,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
 
                 SizedBox(height: 10.h),
 
-                _buildInfoField('Fecha asignada', _formatDate(delivery.createdAt), isRow: true),
+                _buildInfoField('Fecha asignada', _formatDate(delivery.assignedDate), isRow: true),
 
                 SizedBox(height: 10.h),
 

@@ -46,82 +46,73 @@ class DeliveryProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
-  // Listen to available deliveries
-  void listenToAvailableDeliveries() {
-    _firestoreService.getAvailableDeliveries().listen(
-      (deliveries) {
-        _availableDeliveries = deliveries;
-        notifyListeners();
-      },
+  /// Suscripciones activas por tipo de escucha (y conductor). Evita acumular
+  /// listeners —cada uno cuesta lecturas en Firestore— y permite cancelarlos
+  /// todos al cerrar sesión.
+  final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
+
+  /// Si ya hay una suscripción activa con la misma clave (tipo + conductor),
+  /// se reutiliza: cambiar de pestaña no vuelve a leer toda la colección.
+  void _listen<T>(String key, Stream<T> Function() stream, void Function(T data) onData, String errorPrefix) {
+    if (_subscriptions.containsKey(key)) return;
+    _subscriptions[key] = stream().listen(
+      onData,
       onError: (error) {
-        _errorMessage = 'Error al cargar entregas: $error';
+        // Un stream de Firestore que emite error queda cerrado: se descarta
+        // para que la siguiente llamada cree uno nuevo.
+        _subscriptions.remove(key)?.cancel();
+        _errorMessage = '$errorPrefix: $error';
         notifyListeners();
       },
     );
   }
 
+  Future<void> _cancelAllSubscriptions() async {
+    final activas = _subscriptions.values.toList();
+    _subscriptions.clear();
+    for (final sub in activas) {
+      await sub.cancel();
+    }
+  }
+
+  // Listen to available deliveries
+  void listenToAvailableDeliveries() {
+    _listen('available', _firestoreService.getAvailableDeliveries, (List<Delivery> deliveries) {
+      _availableDeliveries = deliveries;
+      notifyListeners();
+    }, 'Error al cargar entregas');
+  }
+
   // Listen to driver's assigned deliveries
   void listenToDriverDeliveries(String driverId) {
-    _firestoreService
-        .getDriverDeliveries(driverId)
-        .listen(
-          (deliveries) {
-            _assignedDeliveries = deliveries;
-            notifyListeners();
-          },
-          onError: (error) {
-            _errorMessage = 'Error al cargar tus entregas: $error';
-            notifyListeners();
-          },
-        );
+    _listen('assigned:$driverId', () => _firestoreService.getDriverDeliveries(driverId), (List<Delivery> deliveries) {
+      _assignedDeliveries = deliveries;
+      notifyListeners();
+    }, 'Error al cargar tus entregas');
   }
 
   // Listen to driver's completed deliveries
   void listenToCompletedDeliveries(String driverId) {
-    _firestoreService
-        .getDriverCompletedDeliveries(driverId)
-        .listen(
-          (deliveries) {
-            _completedDeliveries = deliveries;
-            notifyListeners();
-          },
-          onError: (error) {
-            _errorMessage = 'Error al cargar entregas completadas: $error';
-            notifyListeners();
-          },
-        );
+    _listen('completed:$driverId', () => _firestoreService.getDriverCompletedDeliveries(driverId), (List<Delivery> deliveries) {
+      _completedDeliveries = deliveries;
+      notifyListeners();
+    }, 'Error al cargar entregas completadas');
   }
 
   // Listen to driver's payment records
   void listenToDriverPayments(String driverId) {
-    _firestoreService
-        .getDriverPayments(driverId)
-        .listen(
-          (payments) {
-            _driverPayments = payments;
-            notifyListeners();
-          },
-          onError: (error) {
-            _errorMessage = 'Error al cargar pagos: $error';
-            notifyListeners();
-          },
-        );
+    _listen('payments:$driverId', () => _firestoreService.getDriverPayments(driverId), (List<Payment> payments) {
+      _driverPayments = payments;
+      notifyListeners();
+    }, 'Error al cargar pagos');
   }
 
   // Listen to ALL driver deliveries (for history screen)
   void listenToAllDriverDeliveries(String driverId) {
-    _firestoreService
-        .getAllDriverDeliveries(driverId)
-        .listen(
-          (deliveries) {
-            _allDriverDeliveries = deliveries;
-            notifyListeners();
-          },
-          onError: (error) {
-            _errorMessage = 'Error al cargar historial de entregas: $error';
-            notifyListeners();
-          },
-        );
+    _listen('history:$driverId', () => _firestoreService.getAllDriverDeliveries(driverId), (List<Delivery> deliveries) {
+      _allDriverDeliveries = deliveries;
+      notifyListeners();
+    }, 'Error al cargar historial de entregas');
   }
 
   // Get current location
@@ -362,6 +353,7 @@ class DeliveryProvider extends ChangeNotifier {
   /// Limpia el estado del conductor al cerrar sesión: cancela listeners y
   /// borra listas para que el siguiente usuario no vea datos del anterior.
   Future<void> resetForSignOut() async {
+    await _cancelAllSubscriptions();
     await _pendingDeliveriesSubscription?.cancel();
     _pendingDeliveriesSubscription = null;
     _currentDriverId = null;
@@ -492,7 +484,9 @@ class DeliveryProvider extends ChangeNotifier {
         await _firestore.collection('deliveries').doc(deliveryId).update({'status': DeliveryStatus.enRuta.name});
       }
 
-      // Iniciar tracking en tiempo real
+      // Iniciar tracking en tiempo real con estado "en ruta" desde el inicio
+      // (antes el documento no tenía status hasta la primera llegada).
+      await _trackingService.setRouteActive(driverId: driverId, routeId: routeId);
       await _trackingService.startTracking(driverId: driverId, routeId: routeId);
 
       AnalyticsService.instance.logRouteStarted(deliveryId: routeId);
@@ -616,6 +610,7 @@ class DeliveryProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelAllSubscriptions();
     _pendingDeliveriesSubscription?.cancel();
     super.dispose();
   }

@@ -13,17 +13,28 @@ class TrackingService {
   StreamSubscription<Position>? _locationSubscription;
   String? _activeRouteId;
 
+  /// Mínimo entre escrituras de ubicación. El panel consulta cada 5 s, así que
+  /// escribir más seguido solo genera costo en Firestore (a 50 km/h el GPS
+  /// reporta más de una posición por segundo).
+  static const Duration _intervaloMinimoEscritura = Duration(seconds: 5);
+  DateTime? _ultimaEscritura;
+
   /// Inicia el tracking en tiempo real para un conductor
   /// Actualiza su ubicación en Firestore cada vez que se mueve
   Future<void> startTracking({required String driverId, required String routeId}) async {
-    _activeRouteId = routeId;
-
-    // Cancelar tracking anterior si existe
+    // Cancelar tracking anterior si existe (limpia _activeRouteId, por eso
+    // se asigna después).
     await stopTracking();
+    _activeRouteId = routeId;
 
     // Escuchar cambios de ubicación
     _locationSubscription = _locationService.getLocationStream().listen(
       (Position position) {
+        final ahora = DateTime.now();
+        if (_ultimaEscritura != null && ahora.difference(_ultimaEscritura!) < _intervaloMinimoEscritura) {
+          return;
+        }
+        _ultimaEscritura = ahora;
         _updateDriverLocation(driverId: driverId, routeId: routeId, position: position);
       },
       onError: (error) {
@@ -48,7 +59,7 @@ class TrackingService {
         'speed': position.speed,
         'accuracy': position.accuracy,
         'timestamp': FieldValue.serverTimestamp(),
-        'lastUpdated': DateTime.now().toIso8601String(),
+        'lastUpdated': DateTime.now().toUtc().toIso8601String(), // UTC explícito (sufijo Z)
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('Error actualizando ubicación: $e');
@@ -59,6 +70,7 @@ class TrackingService {
   Future<void> stopTracking() async {
     await _locationSubscription?.cancel();
     _locationSubscription = null;
+    _ultimaEscritura = null;
     _activeRouteId = null;
   }
 

@@ -138,3 +138,6 @@ Desktop.ini
 .fuse_hidden*
 .directory
 .Trash-*
+
+# Herramienta que descarga la CLI de Crashlytics al subir símbolos
+.crashlytics/

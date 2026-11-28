@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -17,6 +17,12 @@ import 'utils/firestore_client.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // En release, debugPrint escribiría en el registro del teléfono (logcat)
+  // datos de deudores, IDs y estados. Solo se permite en depuración/profile.
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
 
   // Inicializar Firebase con timeout corto para no bloquear mucho
   await _initializeFirebaseFast();
@@ -47,7 +53,8 @@ Future<void> _initializeFirebaseFast() async {
     );
     debugPrint('✅ Firebase listo');
   } catch (e) {
-    debugPrint('⚠️ Firebase no disponible: ${e.toString().substring(0, 100)}');
+    final mensaje = e.toString();
+    debugPrint('⚠️ Firebase no disponible: ${mensaje.length > 100 ? mensaje.substring(0, 100) : mensaje}');
     // Continuar sin Firebase - los providers lo manejarán
   }
 }

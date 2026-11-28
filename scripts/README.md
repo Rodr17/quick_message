@@ -2,6 +2,31 @@
 
 Este directorio contiene scripts útiles para el desarrollo y mantenimiento de la aplicación.
 
+## 🚀 Build de release (APK para conductores)
+
+**Archivo:** `build_release.sh`
+
+Genera los APK firmados, ofuscados y separados por arquitectura, verifica la firma
+y sube los símbolos a Crashlytics.
+
+### Uso:
+```bash
+scripts/build_release.sh                 # build + verificación + símbolos a Crashlytics
+SUBIR_SIMBOLOS=0 scripts/build_release.sh   # sin subir símbolos (pruebas locales)
+```
+
+### Requisitos:
+- `android/key.properties` con la llave de release (`quickmessage.jks`); Git lo ignora.
+- Subir `version:` en `pubspec.yaml` antes de cada entrega (p. ej. `1.0.1+2` → `1.0.2+3`).
+- Sesión de Firebase CLI con acceso a `quick-message-dc139`.
+
+### Resultado (`build/app/outputs/flutter-apk/`):
+- `QuickMessage-v<versión>-arm64-v8a.apk`: casi todos los teléfonos.
+- `QuickMessage-v<versión>-armeabi-v7a.apk`: teléfonos viejos de 32 bits.
+
+Respalda `build/symbols/<versión>` junto con el keystore: sin ellos los errores de esa
+versión no se pueden leer.
+
 ## 📦 Descargar Íconos desde Iconify
 
 **Archivo:** `download_icons.dart`
