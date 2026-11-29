@@ -425,11 +425,8 @@ class _MenuScreenState extends State<MenuScreen> {
 
             SizedBox(height: AppSpacing.md),
 
-            // Dirección real de la entrega (antes era un texto fijo de maqueta).
             Text(
-              delivery.address,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+              'Revisión del contrato de trabajo',
               style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
             ),
 
