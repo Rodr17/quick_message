@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:provider/provider.dart';
@@ -23,6 +24,10 @@ void main() async {
   if (kReleaseMode) {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
+
+  // La app se usa solo en vertical: el diseño (ScreenUtil) escala con las
+  // medidas de vertical y en horizontal los textos se desbordan.
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
   // Inicializar Firebase con timeout corto para no bloquear mucho
   await _initializeFirebaseFast();
