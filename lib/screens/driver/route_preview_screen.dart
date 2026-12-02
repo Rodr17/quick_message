@@ -6,7 +6,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../providers/delivery_provider.dart';
-import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
 import '../../services/route_optimization_service.dart';
 import 'active_tracking_screen.dart';
@@ -160,22 +159,21 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
       _isGeneratingRoute = true;
     });
 
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final deliveryProvider = Provider.of<DeliveryProvider>(context, listen: false);
-    final driverId = authProvider.firebaseUser!.uid;
 
-    // Generar ruta optimizada
-    final route = await deliveryProvider.generateOptimizedRoute(driverId);
+    // Plan de ruta calculado en el servidor (o el vigente, si sigue válido)
+    final routeId = await deliveryProvider.planRoute();
 
+    if (!mounted) return;
     setState(() {
       _isGeneratingRoute = false;
     });
 
-    if (route != null && mounted) {
+    if (routeId != null) {
       // Navegar a ActiveTrackingScreen
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => ActiveTrackingScreen(routeId: route.routeId)),
+        MaterialPageRoute(builder: (context) => ActiveTrackingScreen(routeId: routeId)),
       );
     } else {
       if (mounted) {

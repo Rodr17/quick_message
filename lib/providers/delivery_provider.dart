@@ -6,7 +6,7 @@ import '../models/driver_route.dart';
 import '../models/payment.dart';
 import '../services/firestore_service.dart';
 import '../services/location_service.dart';
-import '../services/route_optimization_service.dart';
+import '../services/route_planning_service.dart';
 import '../services/tracking_service.dart';
 import '../services/analytics_service.dart';
 import '../utils/firestore_client.dart';
@@ -15,7 +15,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 class DeliveryProvider extends ChangeNotifier {
   final FirestoreService _firestoreService = FirestoreService();
   final LocationService _locationService = LocationService();
-  final RouteOptimizationService _routeOptimizationService = RouteOptimizationService();
+  final RoutePlanningService _routePlanningService = RoutePlanningService();
   final TrackingService _trackingService = TrackingService();
   final FirebaseFirestore _firestore = FirestoreClient.instance;
 
@@ -366,134 +366,104 @@ class DeliveryProvider extends ChangeNotifier {
     _driverPayments = [];
     _selectedDelivery = null;
     _activeRoute = null;
+    _currentPlan = null;
     _errorMessage = null;
     notifyListeners();
   }
 
-  // Generar ruta optimizada con las entregas pendientes
-  Future<DriverRoute?> generateOptimizedRoute(String driverId) async {
+  // ============ PLAN DE RUTA (calculado en el servidor) ============
+
+  DriverRoute? _currentPlan; // plan vigente (planned/active) del conductor
+  DriverRoute? get currentPlan => _currentPlan;
+
+  /// Escucha el plan vigente del conductor. Es la única fuente del mapa: el
+  /// trazo ya viene calculado, así que dibujar no hace llamadas a Google.
+  void listenToCurrentPlan(String driverId) {
+    _listen(
+      'plan:$driverId',
+      () => _firestore
+          .collection('driver_routes')
+          .where('driverId', isEqualTo: driverId)
+          .where('status', whereIn: [RouteStatus.planned.name, RouteStatus.active.name])
+          .snapshots(),
+      (QuerySnapshot<Map<String, dynamic>> snapshot) {
+        final plans = snapshot.docs.map(DriverRoute.fromFirestore).where((r) => r.isServerPlan).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        _currentPlan = plans.isEmpty ? null : plans.first;
+        notifyListeners();
+      },
+      'Error al cargar el plan de ruta',
+    );
+  }
+
+  /// El plan vigente sirve mientras sus paradas restantes sigan entre las
+  /// pendientes del conductor (comprobación local, sin lecturas).
+  bool get isCurrentPlanValid {
+    final plan = _currentPlan;
+    if (plan == null) return false;
+    final remaining = plan.deliveryIds.skip(plan.currentDeliveryIndex).toList();
+    if (remaining.isEmpty) return false;
+    final pendingIds = _pendingDeliveries.map((d) => d.id).toSet();
+    return remaining.every(pendingIds.contains);
+  }
+
+  /// Devuelve el ID del plan a navegar. Reutiliza el vigente si sigue válido;
+  /// si no, lo pide al servidor, que elige hasta 40 paradas, las ordena,
+  /// calcula el trazo y lo guarda.
+  Future<String?> planRoute({bool force = false}) async {
+    if (!force && isCurrentPlanValid) return _currentPlan!.routeId;
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
-
     try {
-      // Obtener posición actual
+      if (_currentPosition == null) await getCurrentLocation();
       if (_currentPosition == null) {
-        await getCurrentLocation();
+        throw RoutePlanningException('No se pudo obtener tu ubicación. Activa el GPS e intenta de nuevo.');
       }
-
-      if (_currentPosition == null) {
-        throw Exception('No se pudo obtener la ubicación actual');
-      }
-
-      // Obtener entregas pendientes (incluye enRuta por si hubo un intento previo)
-      final pendingSnapshot = await _firestore
-          .collection('deliveries')
-          .where('driverId', isEqualTo: driverId)
-          .where('status', whereIn: [DeliveryStatus.pendiente.name, DeliveryStatus.enRuta.name])
-          .get();
-
-      final pendingDeliveries = pendingSnapshot.docs.map((doc) => Delivery.fromFirestore(doc)).toList();
-
-      if (pendingDeliveries.isEmpty) {
-        _errorMessage = 'No hay entregas pendientes para optimizar';
-        _isLoading = false;
-        notifyListeners();
-        return null;
-      }
-
-      // Optimizar ruta: vecino más cercano puro desde la posición actual.
-      // No se agrupa por prioridad para que el orden coincida con la planificación
-      // mostrada en el mapa preview (que también es por proximidad).
-      final optimizedDeliveries = _routeOptimizationService.optimizeRoute(
-        startLat: _currentPosition!.latitude,
-        startLon: _currentPosition!.longitude,
-        deliveries: pendingDeliveries,
+      final result = await _routePlanningService.planRoute(
+        latitude: _currentPosition!.latitude,
+        longitude: _currentPosition!.longitude,
+        force: force,
       );
-
-      // Calcular métricas
-      final totalDistance = _routeOptimizationService.calculateTotalDistance(
-        startLat: _currentPosition!.latitude,
-        startLon: _currentPosition!.longitude,
-        route: optimizedDeliveries,
-      );
-
-      final estimatedTime = _routeOptimizationService.estimateTravelTime(
-        startLat: _currentPosition!.latitude,
-        startLon: _currentPosition!.longitude,
-        route: optimizedDeliveries,
-      );
-
-      // Crear documento de ruta en Firestore
-      final routeRef = _firestore.collection('driver_routes').doc();
-      final routeId = routeRef.id;
-
-      final route = DriverRoute(
-        routeId: routeId,
-        driverId: driverId,
-        deliveryIds: optimizedDeliveries.map((d) => d.id).toList(),
-        deliveries: optimizedDeliveries,
-        status: RouteStatus.planned,
-        createdAt: DateTime.now(),
-        totalDistance: totalDistance,
-        estimatedTime: estimatedTime,
-      );
-
-      // Guardar ruta en Firestore
-      await routeRef.set(route.toFirestore());
-
-      // Actualizar entregas con routeId y routeOrder
-      for (int i = 0; i < optimizedDeliveries.length; i++) {
-        final delivery = optimizedDeliveries[i];
-        await _firestore.collection('deliveries').doc(delivery.id).update({
-          'routeId': routeId,
-          'routeOrder': i + 1, // Empezar desde 1
-        });
-      }
-
-      _isLoading = false;
-      notifyListeners();
-      return route;
+      return result.routeId;
     } catch (e) {
-      _isLoading = false;
-      _errorMessage = 'Error al generar ruta: $e';
-      notifyListeners();
+      _errorMessage = e.toString();
       return null;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
   }
 
   // Iniciar ruta activa con tracking
-  Future<bool> startRoute(String routeId, String driverId) async {
+  Future<bool> startRoute(String routeId, String driverId, {required List<String> deliveryIds}) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      // Actualizar estado de la ruta a activa
-      await _firestore.collection('driver_routes').doc(routeId).update({
+      // Ruta activa y entregas "en ruta" en una sola escritura agrupada
+      // (antes: una escritura por entrega, en serie).
+      final batch = _firestore.batch();
+      batch.update(_firestore.collection('driver_routes').doc(routeId), {
         'status': RouteStatus.active.name,
         'startedAt': FieldValue.serverTimestamp(),
       });
-
-      // Cambiar estado de todas las entregas a enRuta
-      final routeDoc = await _firestore.collection('driver_routes').doc(routeId).get();
-      final routeData = routeDoc.data() as Map<String, dynamic>;
-      final deliveryIds = List<String>.from(routeData['deliveryIds'] ?? []);
-
-      for (final deliveryId in deliveryIds) {
-        await _firestore.collection('deliveries').doc(deliveryId).update({'status': DeliveryStatus.enRuta.name});
+      final pendingIds = _pendingDeliveries
+          .where((d) => d.status == DeliveryStatus.pendiente)
+          .map((d) => d.id)
+          .toSet();
+      for (final id in deliveryIds.where(pendingIds.contains)) {
+        batch.update(_firestore.collection('deliveries').doc(id), {'status': DeliveryStatus.enRuta.name});
       }
+      await batch.commit();
 
-      // Iniciar tracking en tiempo real con estado "en ruta" desde el inicio
-      // (antes el documento no tenía status hasta la primera llegada).
+      // Iniciar tracking en tiempo real con estado "en ruta" desde el inicio.
       await _trackingService.setRouteActive(driverId: driverId, routeId: routeId);
       await _trackingService.startTracking(driverId: driverId, routeId: routeId);
 
       AnalyticsService.instance.logRouteStarted(deliveryId: routeId);
-
-      // Cargar ruta activa
-      final updatedRouteDoc = await _firestore.collection('driver_routes').doc(routeId).get();
-      _activeRoute = DriverRoute.fromFirestore(updatedRouteDoc);
 
       _isLoading = false;
       notifyListeners();
@@ -567,44 +537,6 @@ class DeliveryProvider extends ChangeNotifier {
       _errorMessage = 'Error al marcar salida: $e';
       notifyListeners();
       return false;
-    }
-  }
-
-  // Reoptimizar ruta si el conductor se desvió
-  Future<List<Delivery>?> reoptimizeRoute(String driverId) async {
-    try {
-      if (_currentPosition == null || _activeRoute == null) {
-        return null;
-      }
-
-      // Obtener entregas restantes
-      final remainingDeliveries = _activeRoute!.getRemainingDeliveries();
-
-      if (remainingDeliveries.isEmpty) {
-        return null;
-      }
-
-      // Reoptimizar desde posición actual
-      final reoptimizedRoute = _routeOptimizationService.reoptimizeFromCurrentPosition(
-        currentLat: _currentPosition!.latitude,
-        currentLon: _currentPosition!.longitude,
-        remainingDeliveries: remainingDeliveries,
-      );
-
-      // Actualizar índices en Firestore
-      for (int i = 0; i < reoptimizedRoute.length; i++) {
-        final delivery = reoptimizedRoute[i];
-        await _firestore.collection('deliveries').doc(delivery.id).update({
-          'routeOrder': _activeRoute!.currentDeliveryIndex + i + 1,
-        });
-      }
-
-      notifyListeners();
-      return reoptimizedRoute;
-    } catch (e) {
-      _errorMessage = 'Error al reoptimizar ruta: $e';
-      notifyListeners();
-      return null;
     }
   }
 

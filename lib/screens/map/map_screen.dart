@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_polyline_points/flutter_polyline_points.dart';
 // import 'package:quick_message/utils/upload_test_data.dart';
 import 'package:quick_message/widgets/common/gradient_button.dart';
 import '../../config/app_colors.dart';
@@ -12,7 +13,7 @@ import '../../config/app_spacing.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
-import '../../services/google_maps_service.dart';
+import '../../models/driver_route.dart';
 import '../../utils/polyline_utils.dart';
 import '../../services/analytics_service.dart';
 import '../driver/active_tracking_screen.dart';
@@ -29,7 +30,7 @@ class _MapScreenState extends State<MapScreen> {
   GoogleMapController? _mapController;
   Set<Polyline> _routePolylines = {};
   bool _isLoadingRoute = false;
-  String _lastPendingIds = '';
+  String _lastPlanKey = '';
   String _lastAllDeliveryIds = '';
   DeliveryType? _deliveryTypeFilter;
 
@@ -64,6 +65,7 @@ class _MapScreenState extends State<MapScreen> {
         developer.log('Listening to driver deliveries for user: $uid');
         deliveryProvider.listenToDriverDeliveries(uid);
         deliveryProvider.listenToPendingDeliveries(uid);
+        deliveryProvider.listenToCurrentPlan(uid);
       }
     } catch (e) {
       developer.log('Error initializing map: $e');
@@ -100,17 +102,28 @@ class _MapScreenState extends State<MapScreen> {
       );
     }
 
-    // Marcadores de entregas pendientes (aceptadas): paradas de la ruta
-    for (int i = 0; i < pendingDeliveries.length; i++) {
-      final delivery = pendingDeliveries[i];
+    // Marcadores de entregas pendientes (aceptadas). Si hay plan vigente, se
+    // numeran en su orden; las que no entraron quedan para el siguiente plan.
+    final plan = context.read<DeliveryProvider>().currentPlan;
+    final planOrder = <String, int>{
+      if (plan != null)
+        for (var i = 0; i < plan.deliveryIds.length; i++) plan.deliveryIds[i]: i + 1,
+    };
+    for (final delivery in pendingDeliveries) {
       final bool matches = !filtering || delivery.deliveryType == _deliveryTypeFilter;
+      final order = planOrder[delivery.id];
       newMarkers.add(
         Marker(
           markerId: MarkerId('pending_${delivery.id}'),
           position: LatLng(delivery.latitude, delivery.longitude),
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            order != null || plan == null ? BitmapDescriptor.hueAzure : BitmapDescriptor.hueViolet,
+          ),
           alpha: matches ? 1.0 : 0.4,
-          infoWindow: InfoWindow(title: 'Parada ${i + 1}: ${delivery.debtorName}', snippet: delivery.address),
+          infoWindow: InfoWindow(
+            title: order != null ? 'Parada $order: ${delivery.debtorName}' : delivery.debtorName,
+            snippet: plan != null && order == null ? 'Para el siguiente plan · ${delivery.address}' : delivery.address,
+          ),
         ),
       );
     }
@@ -177,47 +190,34 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  /// Actualiza las polylines de la ruta a través de las entregas pendientes
-  Future<void> _updateRoutePolylines(List<Delivery> deliveries) async {
+  /// Dibuja la ruta del plan vigente con el trazo que guardó el servidor.
+  /// No hace llamadas a Google: antes se pedía una ruta por cada parada, en
+  /// serie (100 paradas = 100 peticiones y 30–60 s).
+  void _drawPlan(DriverRoute? plan) {
     if (!mounted) return;
-    if (deliveries.isEmpty) {
+    if (plan == null || plan.stops.isEmpty) {
       setState(() => _routePolylines = {});
       return;
     }
 
-    final deliveryProvider = context.read<DeliveryProvider>();
-    if (deliveryProvider.currentPosition == null) return;
-
-    final googleMapsService = GoogleMapsService();
-    final List<LatLng> allPoints = [];
-    LatLng prevWaypoint = LatLng(
-      deliveryProvider.currentPosition!.latitude,
-      deliveryProvider.currentPosition!.longitude,
-    );
-
-    for (final delivery in deliveries) {
-      final deliveryLatLng = LatLng(delivery.latitude, delivery.longitude);
-      final segmentPoints = await googleMapsService.getDecodedRoutePolyline(prevWaypoint, deliveryLatLng);
-
-      if (segmentPoints != null && segmentPoints.length > 1) {
-        if (allPoints.isEmpty) {
-          allPoints.addAll(segmentPoints);
-        } else {
-          allPoints.addAll(segmentPoints.skip(1));
-        }
+    final points = <LatLng>[];
+    final perBlock = plan.stopsPerPolyline <= 0 ? plan.stops.length : plan.stopsPerPolyline;
+    for (var block = 0; block * perBlock < plan.stops.length; block++) {
+      final encoded = block < plan.encodedPolylines.length ? plan.encodedPolylines[block] : null;
+      final decoded = encoded == null
+          ? const <PointLatLng>[]
+          : PolylinePoints().decodePolyline(encoded);
+      if (decoded.length > 1) {
+        points.addAll(decoded.map((p) => LatLng(p.latitude, p.longitude)));
       } else {
-        // Fallback: línea recta
-        if (allPoints.isEmpty) allPoints.add(prevWaypoint);
-        allPoints.add(deliveryLatLng);
+        // Sin trazo por calles para este bloque: líneas rectas entre paradas.
+        points.addAll(
+          plan.stops.skip(block * perBlock).take(perBlock).map((s) => LatLng(s.latitude, s.longitude)),
+        );
       }
-
-      prevWaypoint = deliveryLatLng;
     }
 
-    if (!mounted) return;
-    setState(() {
-      _routePolylines = PolylineUtils.buildGradientPolylines(points: allPoints);
-    });
+    setState(() => _routePolylines = PolylineUtils.buildGradientPolylines(points: points));
   }
 
   /// Genera la ruta optimizada (si no existe) y abre ActiveTrackingScreen.
@@ -230,24 +230,22 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => _isLoadingRoute = true);
 
     try {
-      final driverId = authProvider.firebaseUser!.uid;
-      var route = deliveryProvider.activeRoute;
-
-      route ??= await deliveryProvider.generateOptimizedRoute(driverId);
+      // Reutiliza el plan vigente o lo pide al servidor (máx. 40 paradas).
+      final routeId = await deliveryProvider.planRoute();
 
       if (!mounted) return;
 
-      if (route == null) {
+      if (routeId == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(deliveryProvider.errorMessage ?? 'No se pudo generar la ruta'),
+            content: Text(deliveryProvider.errorMessage ?? 'No se pudo planear la ruta'),
             backgroundColor: AppColors.errorRed,
           ),
         );
         return;
       }
 
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ActiveTrackingScreen(routeId: route!.routeId)));
+      Navigator.push(context, MaterialPageRoute(builder: (_) => ActiveTrackingScreen(routeId: routeId)));
     } catch (e) {
       developer.log('Error iniciando navegación: $e');
       if (mounted) {
@@ -301,7 +299,10 @@ class _MapScreenState extends State<MapScreen> {
           }
 
           // Actualizar markers cuando cambian las entregas (disponibles o pendientes)
+          final plan = deliveryProvider.currentPlan;
+          final planKey = plan == null ? '' : '${plan.routeId}:${plan.currentDeliveryIndex}';
           final currentAllIds = [
+            planKey,
             ...deliveryProvider.availableDeliveries.map((d) => 'a_${d.id}'),
             ...deliveryProvider.pendingDeliveries.map((d) => 'p_${d.id}'),
           ].join(',');
@@ -317,13 +318,10 @@ class _MapScreenState extends State<MapScreen> {
             });
           }
 
-          // Actualizar polylines cuando cambian las entregas pendientes
-          final currentPendingIds = deliveryProvider.pendingDeliveries.map((d) => d.id).join(',');
-          if (currentPendingIds != _lastPendingIds) {
-            _lastPendingIds = currentPendingIds;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _updateRoutePolylines(deliveryProvider.pendingDeliveries);
-            });
+          // Redibujar el trazo solo cuando cambia el plan (no en cada entrega).
+          if (planKey != _lastPlanKey) {
+            _lastPlanKey = planKey;
+            WidgetsBinding.instance.addPostFrameCallback((_) => _drawPlan(plan));
           }
 
           return Stack(

@@ -379,3 +379,218 @@ exports.scheduledCleanup = onSchedule("every 1 hours", async () => {
 
   console.log(`Limpiados ${vencidos.size} códigos vencidos`);
 });
+
+// =====================================================
+// 5. Planeación de rutas en el servidor
+// =====================================================
+//
+// La app llama a planificarRuta({lat, lng}) al iniciar la navegación. El
+// servidor elige las paradas de la jornada (máx. config.maxParadasPorRuta),
+// calcula el orden (vecino más cercano + 2-opt, sin costo de Google), pide el
+// trazo por calles a la Routes API en bloques de ≤10 intermedias (tarifa
+// Essentials) y guarda el plan en driver_routes. La app dibuja el mapa leyendo
+// ese único documento. Si ya hay un plan vigente, se reutiliza sin escribir.
+
+const { GoogleAuth } = require("google-auth-library");
+const planificacion = require("./planificacion");
+
+const CONFIG_OPERACION_DEFECTO = {
+  maxParadasPorRuta: 40, // paradas por jornada (decisión del proyecto, 01/12/2026)
+  minutosPorVisita: 10, // tiempo estimado en cada domicilio, para las horas de llegada
+};
+const ESTADOS_PENDIENTES = ["pendiente", "enRuta"];
+const ESTADOS_PLAN_VIGENTE = ["planned", "active"];
+const VERSION_PLAN = 2;
+const VELOCIDAD_RESPALDO_KMH = 25; // si la Routes API falla, estimación urbana
+
+let configCache = null;
+let configCacheMs = 0;
+
+/** Configuración operativa desde config/operacion (cacheada 5 min por instancia). */
+async function configOperacion() {
+  if (configCache && Date.now() - configCacheMs < 5 * 60 * 1000) return configCache;
+  const doc = await db.collection("config").doc("operacion").get();
+  configCache = { ...CONFIG_OPERACION_DEFECTO, ...(doc.exists ? doc.data() : {}) };
+  configCacheMs = Date.now();
+  return configCache;
+}
+
+const googleAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+
+/**
+ * Trazo por calles de un bloque (origen → ≤10 intermedias → destino) con la
+ * Routes API. Devuelve null si falla: el plan se guarda igual y la app dibuja
+ * líneas rectas para ese bloque.
+ */
+async function trazarBloque(bloque) {
+  const punto = (p) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
+  try {
+    const cliente = await googleAuth.getClient();
+    const { token } = await cliente.getAccessToken();
+    const proyecto = await googleAuth.getProjectId();
+    const respuesta = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "X-Goog-User-Project": proyecto,
+        "Content-Type": "application/json",
+        // Solo los campos necesarios: menos datos y la tarifa más baja.
+        "X-Goog-FieldMask": "routes.polyline.encodedPolyline,routes.legs.distanceMeters,routes.legs.duration",
+      },
+      body: JSON.stringify({
+        origin: punto(bloque.origen),
+        destination: punto(bloque.destino),
+        intermediates: bloque.intermedias.map(punto),
+        travelMode: "DRIVE",
+        routingPreference: "TRAFFIC_UNAWARE",
+        polylineQuality: "OVERVIEW",
+      }),
+    });
+    if (!respuesta.ok) {
+      console.error(`Routes API ${respuesta.status}: ${(await respuesta.text()).slice(0, 300)}`);
+      return null;
+    }
+    const ruta = (await respuesta.json()).routes?.[0];
+    if (!ruta) return null;
+    return {
+      polilinea: ruta.polyline?.encodedPolyline ?? null,
+      tramos: (ruta.legs ?? []).map((l) => ({
+        distanciaM: l.distanceMeters ?? 0,
+        segundos: parseInt(String(l.duration ?? "0s").replace("s", ""), 10) || 0,
+      })),
+    };
+  } catch (error) {
+    console.error("Error al trazar bloque con Routes API:", error);
+    return null;
+  }
+}
+
+/** Tramos de respaldo (línea recta a velocidad urbana) cuando la Routes API falla. */
+function tramosEstimados(bloque) {
+  const puntos = [bloque.origen, ...bloque.intermedias, bloque.destino];
+  return puntos.slice(1).map((p, i) => {
+    const distanciaM = Math.round(planificacion.distanciaM(puntos[i], p) * 1.3); // factor calles
+    return { distanciaM, segundos: Math.round(distanciaM / (VELOCIDAD_RESPALDO_KMH / 3.6)) };
+  });
+}
+
+/**
+ * Busca el plan vigente del conductor y comprueba que sus paradas restantes
+ * sigan pendientes y asignadas a él. Lee ≤ (planes vigentes + paradas restantes).
+ */
+async function planVigente(uid) {
+  const planes = await db.collection("driver_routes")
+    .where("driverId", "==", uid)
+    .where("status", "in", ESTADOS_PLAN_VIGENTE)
+    .get();
+
+  const candidato = planes.docs
+    .filter((d) => d.get("version") === VERSION_PLAN)
+    .sort((a, b) => (b.get("createdAt")?.toMillis() ?? 0) - (a.get("createdAt")?.toMillis() ?? 0))[0];
+
+  const anteriores = planes.docs.filter((d) => d.id !== candidato?.id);
+  if (!candidato) return { plan: null, anteriores };
+
+  const indice = candidato.get("currentDeliveryIndex") ?? 0;
+  const restantes = (candidato.get("deliveryIds") ?? []).slice(indice);
+  if (!restantes.length) return { plan: null, anteriores: planes.docs };
+
+  const docs = await db.getAll(...restantes.map((id) => db.collection("deliveries").doc(id)));
+  const vigente = docs.every((d) => d.exists && d.get("driverId") === uid &&
+    ESTADOS_PENDIENTES.includes(d.get("status")));
+
+  return vigente ? { plan: candidato, anteriores } : { plan: null, anteriores: planes.docs };
+}
+
+exports.planificarRuta = onCall({ ...OPCIONES_PUBLICAS, timeoutSeconds: 60, memory: "256MiB" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Inicia sesión para planear tu ruta", { reason: "UNAUTHENTICATED" });
+
+  const lat = Number(request.data?.lat);
+  const lng = Number(request.data?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new HttpsError("invalid-argument", "Ubicación inválida", { reason: "INVALID_LOCATION" });
+  }
+  const forzar = request.data?.forzar === true;
+  const origen = { lat, lng };
+
+  // 1. Reutilizar el plan vigente si sigue siendo válido (0 escrituras).
+  const { plan, anteriores } = await planVigente(uid);
+  if (plan && !forzar) {
+    return { routeId: plan.id, reutilizado: true, paradas: plan.get("deliveryIds").length };
+  }
+
+  // 2. Entregas pendientes del conductor.
+  const config = await configOperacion();
+  const pendientes = await db.collection("deliveries")
+    .where("driverId", "==", uid)
+    .where("status", "in", ESTADOS_PENDIENTES)
+    .get();
+
+  const entregas = pendientes.docs
+    .map((d) => ({
+      id: d.id,
+      lat: d.get("latitude"),
+      lng: d.get("longitude"),
+      prioridad: d.get("priority"),
+      vencimientoMs: d.get("deadline")?.toMillis?.(),
+    }))
+    .filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.lng) && !(e.lat === 0 && e.lng === 0));
+
+  if (!entregas.length) {
+    throw new HttpsError("failed-precondition", "No tienes entregas pendientes para planear", { reason: "NO_DELIVERIES" });
+  }
+
+  // 3. Selección de la jornada y orden de visita (sin costo de Google).
+  const seleccion = planificacion.seleccionarParadas(entregas, origen, config.maxParadasPorRuta);
+  const orden = planificacion.ordenarParadas(origen, seleccion);
+
+  // 4. Trazo por calles en bloques de ≤10 intermedias, en paralelo.
+  const bloques = planificacion.bloquesParaTrazo(origen, orden);
+  const trazos = await Promise.all(bloques.map(trazarBloque));
+  const tramos = trazos.flatMap((t, i) => t?.tramos?.length === bloques[i].intermedias.length + 1 ?
+    t.tramos : tramosEstimados(bloques[i]));
+
+  // Horas estimadas de llegada (minutos desde el inicio, con tiempo de visita).
+  let acumuladoSeg = 0;
+  const paradas = orden.map((e, i) => {
+    acumuladoSeg += tramos[i].segundos + (i > 0 ? config.minutosPorVisita * 60 : 0);
+    return { deliveryId: e.id, lat: e.lat, lng: e.lng, distanciaM: tramos[i].distanciaM, llegadaMin: Math.round(acumuladoSeg / 60) };
+  });
+  const distanciaTotal = tramos.reduce((s, t) => s + t.distanciaM, 0);
+  const minutosTotales = Math.round(acumuladoSeg / 60) + config.minutosPorVisita;
+
+  // 5. Guardar en un solo lote: plan nuevo, planes anteriores reemplazados y
+  //    orden en cada entrega (routeId/routeOrder los lee el panel).
+  const refPlan = db.collection("driver_routes").doc();
+  const lote = db.batch();
+  lote.set(refPlan, {
+    // Campos que ya leen la app 1.0.x y el panel:
+    driverId: uid,
+    deliveryIds: orden.map((e) => e.id),
+    status: "planned",
+    createdAt: FieldValue.serverTimestamp(),
+    startedAt: null,
+    completedAt: null,
+    totalDistance: distanciaTotal,
+    estimatedTime: minutosTotales,
+    currentDeliveryIndex: 0,
+    // Plan del servidor:
+    version: VERSION_PLAN,
+    algoritmo: "vecino_2opt",
+    huella: planificacion.huellaPlan(orden.map((e) => e.id)),
+    origen,
+    paradas,
+    trazos: trazos.map((t) => t?.polilinea ?? null),
+    paradasPorTrazo: 11,
+    pendientesFueraDelPlan: entregas.length - orden.length,
+  });
+  anteriores.forEach((d) => lote.update(d.ref, { status: "reemplazada", replacedAt: FieldValue.serverTimestamp() }));
+  orden.forEach((e, i) => lote.update(db.collection("deliveries").doc(e.id), { routeId: refPlan.id, routeOrder: i + 1 }));
+  await lote.commit();
+
+  console.log(`Plan ${refPlan.id} para ${uid}: ${orden.length}/${entregas.length} paradas, ` +
+    `${bloques.length} bloques, ${trazos.filter(Boolean).length} trazados`);
+
+  return { routeId: refPlan.id, reutilizado: false, paradas: orden.length, fueraDelPlan: entregas.length - orden.length };
+});

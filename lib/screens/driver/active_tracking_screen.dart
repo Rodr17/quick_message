@@ -69,15 +69,18 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
       final route = DriverRoute.fromFirestore(routeDoc);
 
-      // 2. Cargar entregas preservando el orden optimizado
-      final deliveryDocs = await Future.wait(
-        route.deliveryIds.map((id) => FirestoreClient.instance.collection('deliveries').doc(id).get()),
+      // 2. Entregas del plan en su orden. Se toman de las que la app ya tiene
+      //    en memoria (listener de pendientes); solo se leen de Firestore las
+      //    que falten (p. ej. ya entregadas en esta misma ruta).
+      final known = {for (final d in deliveryProvider.pendingDeliveries) d.id: d};
+      final missingIds = route.deliveryIds.where((id) => !known.containsKey(id)).toList();
+      final missingDocs = await Future.wait(
+        missingIds.map((id) => FirestoreClient.instance.collection('deliveries').doc(id).get()),
       );
-      final deliveryMap = {for (final doc in deliveryDocs.where((d) => d.exists)) doc.id: doc};
-      final allDeliveries = route.deliveryIds
-          .where((id) => deliveryMap.containsKey(id))
-          .map((id) => Delivery.fromFirestore(deliveryMap[id]!))
-          .toList();
+      for (final doc in missingDocs.where((d) => d.exists)) {
+        known[doc.id] = Delivery.fromFirestore(doc);
+      }
+      final allDeliveries = route.deliveryIds.where(known.containsKey).map((id) => known[id]!).toList();
 
       // Solo las pendientes/en ruta (no entregadas aún)
       final pendingDeliveries = allDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
@@ -105,38 +108,19 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       // 4. Inicializar sesión de navegación (Navigation SDK)
       await GoogleMapsNavigator.initializeNavigationSession();
 
-      // 5. Configurar todas las paradas de entrega como waypoints
-      final routeStatus = await GoogleMapsNavigator.setDestinations(
-        Destinations(
-          waypoints: pendingDeliveries
-              .map(
-                (d) => NavigationWaypoint.withLatLngTarget(
-                  title: d.debtorName,
-                  target: LatLng(latitude: d.latitude, longitude: d.longitude),
-                ),
-              )
-              .toList(),
-          displayOptions: NavigationDisplayOptions(
-            showStopSigns: true,
-            showTrafficLights: true,
-            showDestinationMarkers: true,
-          ),
-          routingOptions: RoutingOptions(travelMode: NavigationTravelMode.driving, avoidFerries: true),
-        ),
-      );
-
+      // 5. Navegar solo a la siguiente parada. El SDK admite máx. 25 paradas
+      //    por llamada y cobra por parada: una a la vez nunca toca el límite
+      //    y es el cobro mínimo. Al terminar cada entrega se carga la siguiente.
+      final routeStatus = await _setDestination(pendingDeliveries.first);
       if (routeStatus != NavigationRouteStatus.statusOk) {
-        throw Exception(
-          'No se pudo calcular la ruta (código: $routeStatus). '
-          'Verifica tu conexión y que el API key tenga Navigation SDK habilitado.',
-        );
+        throw Exception(_routeStatusMessage(routeStatus));
       }
 
       // 6. Iniciar guía de giro a giro
       await GoogleMapsNavigator.startGuidance();
 
       // 7. Iniciar tracking en Firebase
-      await deliveryProvider.startRoute(widget.routeId, driverId);
+      await deliveryProvider.startRoute(widget.routeId, driverId, deliveryIds: route.deliveryIds);
       AnalyticsService.instance.logDeliveryStarted(
         deliveryId: widget.routeId,
         deliveryType: pendingDeliveries.isNotEmpty ? pendingDeliveries.first.deliveryType.name : 'unknown',
@@ -163,6 +147,42 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       }
     }
   }
+
+  /// Carga una sola parada como destino del Navigation SDK.
+  Future<NavigationRouteStatus> _setDestination(Delivery delivery) {
+    return GoogleMapsNavigator.setDestinations(
+      Destinations(
+        waypoints: [
+          NavigationWaypoint.withLatLngTarget(
+            title: delivery.debtorName,
+            target: LatLng(latitude: delivery.latitude, longitude: delivery.longitude),
+          ),
+        ],
+        displayOptions: NavigationDisplayOptions(
+          showStopSigns: true,
+          showTrafficLights: true,
+          showDestinationMarkers: true,
+        ),
+        routingOptions: RoutingOptions(travelMode: NavigationTravelMode.driving, avoidFerries: true),
+      ),
+    );
+  }
+
+  /// Mensaje para el conductor según la causa real (antes todo se reportaba
+  /// como "verifica tu conexión y el API key").
+  String _routeStatusMessage(NavigationRouteStatus status) => switch (status) {
+    NavigationRouteStatus.networkError => 'Sin conexión para calcular la ruta. Verifica tu internet e intenta de nuevo.',
+    NavigationRouteStatus.routeNotFound => 'No se encontró un camino en auto hacia esta entrega.',
+    NavigationRouteStatus.locationUnavailable ||
+    NavigationRouteStatus.locationUnknown => 'No se pudo obtener tu ubicación. Activa el GPS e intenta de nuevo.',
+    NavigationRouteStatus.quotaExceeded ||
+    NavigationRouteStatus.quotaCheckFailed => 'El servicio de navegación está saturado. Intenta en unos minutos.',
+    NavigationRouteStatus.apiKeyNotAuthorized => 'La navegación no está autorizada para esta app. Contacta a soporte.',
+    NavigationRouteStatus.waypointError ||
+    NavigationRouteStatus.duplicateWaypointsError ||
+    NavigationRouteStatus.noWaypointsError => 'La ubicación de la entrega no es válida. Repórtala a soporte.',
+    _ => 'No se pudo calcular la ruta (${status.name}). Intenta de nuevo.',
+  };
 
   void _onRemainingDistanceChanged(RemainingTimeOrDistanceChangedEvent event) {
     if (!mounted || _isNearDestination) return;
@@ -263,8 +283,16 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
       // Avanzar al siguiente waypoint en el Navigation SDK
       final isLastStop = currentIndex == _activeRoute!.deliveries.length - 1;
-      if (!isLastStop) {
-        await GoogleMapsNavigator.continueToNextDestination();
+      final nextDelivery = updatedDeliveries.where((d) => d.status != DeliveryStatus.entregada).firstOrNull;
+      if (!isLastStop && nextDelivery != null) {
+        final status = await _setDestination(nextDelivery);
+        if (status == NavigationRouteStatus.statusOk) {
+          await GoogleMapsNavigator.startGuidance();
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(_routeStatusMessage(status)), backgroundColor: AppColors.errorRed),
+          );
+        }
         // La nueva ruta termina la simulación anterior: si estaba activa,
         // se reanuda sobre el siguiente tramo (antes el conductor "se quedaba
         // quieto" aunque el botón indicara que seguía simulando).
