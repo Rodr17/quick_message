@@ -397,6 +397,7 @@ const planificacion = require("./planificacion");
 const CONFIG_OPERACION_DEFECTO = {
   maxParadasPorRuta: 40, // paradas por jornada (decisión del proyecto, 01/12/2026)
   minutosPorVisita: 10, // tiempo estimado en cada domicilio, para las horas de llegada
+  horasLiberacionPendiente: 0, // 0 = no liberar; ver liberarEntregasVencidas
 };
 const ESTADOS_PENDIENTES = ["pendiente", "enRuta"];
 const ESTADOS_PLAN_VIGENTE = ["planned", "active"];
@@ -593,4 +594,40 @@ exports.planificarRuta = onCall({ ...OPCIONES_PUBLICAS, timeoutSeconds: 60, memo
     `${bloques.length} bloques, ${trazos.filter(Boolean).length} trazados`);
 
   return { routeId: refPlan.id, reutilizado: false, paradas: orden.length, fueraDelPlan: entregas.length - orden.length };
+});
+
+// =====================================================
+// 6. Liberar entregas aceptadas y no iniciadas
+// =====================================================
+//
+// Si un conductor ACEPTA una entrega en la app (tiene acceptedAt) y no inicia
+// ruta en config/operacion.horasLiberacionPendiente horas, vuelve a quedar
+// disponible para otros. Las asignadas desde el panel no tienen acceptedAt y
+// no se tocan. Con el valor en 0 (por defecto) solo cuesta 1 lectura por hora.
+
+exports.liberarEntregasVencidas = onSchedule({ schedule: "every 1 hours", timeZone: "America/Monterrey" }, async () => {
+  const { horasLiberacionPendiente: horas } = await configOperacion();
+  if (!(Number(horas) > 0)) return;
+
+  const limite = Timestamp.fromMillis(Date.now() - Number(horas) * 60 * 60 * 1000);
+  const vencidas = await db.collection("deliveries")
+    .where("status", "==", "pendiente")
+    .where("acceptedAt", "<", limite)
+    .get();
+  if (vencidas.empty) return;
+
+  // Lotes de hasta 500 escrituras (límite de Firestore).
+  for (let i = 0; i < vencidas.docs.length; i += 500) {
+    const lote = db.batch();
+    vencidas.docs.slice(i, i + 500).forEach((doc) => lote.update(doc.ref, {
+      status: "disponible",
+      driverId: FieldValue.delete(),
+      acceptedAt: FieldValue.delete(),
+      routeId: FieldValue.delete(),
+      routeOrder: FieldValue.delete(),
+      releasedAt: FieldValue.serverTimestamp(),
+    }));
+    await lote.commit();
+  }
+  console.log(`Liberadas ${vencidas.size} entregas aceptadas hace más de ${horas} h sin iniciar ruta`);
 });

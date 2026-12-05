@@ -52,19 +52,6 @@ class FirestoreService {
     });
   }
 
-  // Assign delivery to driver (deprecated - usar acceptDelivery en DeliveryProvider)
-  Future<void> assignDelivery(String deliveryId, String driverId) async {
-    try {
-      await _firestore.collection('deliveries').doc(deliveryId).update({
-        'status': DeliveryStatus.pendiente.name,
-        'driverId': driverId,
-        'assignedAt': FieldValue.serverTimestamp(),
-      });
-    } catch (e) {
-      throw Exception('Error al asignar la entrega: $e');
-    }
-  }
-
   // Complete delivery
   Future<void> completeDelivery(String deliveryId, DeliveryCompletion completion) async {
     final trace = await AnalyticsService.instance.startTrace('complete_delivery');
@@ -91,30 +78,6 @@ class FirestoreService {
       return null;
     } catch (e) {
       throw Exception('Error al obtener la entrega: $e');
-    }
-  }
-
-  // Release expired deliveries (pendiente > 24 hours ago, not started)
-  Future<void> releaseExpiredDeliveries() async {
-    try {
-      final cutoffTime = DateTime.now().subtract(const Duration(hours: 24));
-      final expiredDeliveries = await _firestore
-          .collection('deliveries')
-          .where('status', isEqualTo: 'pendiente')
-          .where('acceptedAt', isLessThan: Timestamp.fromDate(cutoffTime))
-          .get();
-
-      for (var doc in expiredDeliveries.docs) {
-        await doc.reference.update({
-          'status': DeliveryStatus.disponible.name,
-          'driverId': null,
-          'acceptedAt': null,
-          'routeId': null,
-          'routeOrder': null,
-        });
-      }
-    } catch (e) {
-      throw Exception('Error al liberar entregas expiradas: $e');
     }
   }
 

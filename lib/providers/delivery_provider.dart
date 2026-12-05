@@ -143,25 +143,6 @@ class DeliveryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Assign delivery to driver
-  Future<bool> assignDelivery(String deliveryId, String driverId) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      await _firestoreService.assignDelivery(deliveryId, driverId);
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _isLoading = false;
-      _errorMessage = e.toString();
-      notifyListeners();
-      return false;
-    }
-  }
-
   // Complete delivery
   Future<bool> completeDelivery(String deliveryId, DeliveryCompletion completion) async {
     _isLoading = true;
