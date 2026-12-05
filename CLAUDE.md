@@ -19,8 +19,10 @@ El **panel web** (Laravel + Filament) vive en `../quick_message_web` y comparte 
 | Producción | `quick-message-dc139` (alias `prod`) | **nombrada `default`** (sin paréntesis) |
 | Desarrollo | `app-d2d-qm` (alias `dev`, por defecto en `.firebaserc`) | `(default)` |
 
-- `android/app/google-services.json` apunta a **producción**; `ios/Runner/GoogleService-Info.plist` sigue en `app-d2d-qm`. No hay flavors.
-- En Dart, usar siempre `FirestoreClient.instance` (`lib/utils/firestore_client.dart`), nunca `FirebaseFirestore.instance` (apuntaría a `(default)`).
+- Android tiene flavors `prod` (paquete `com.burojuridico.quickmessage`, el que tienen los conductores) y `dev` (`com.burojuridico.quickmessage.dev`, se instala junto a prod). Cada uno trae `android/app/src/<flavor>/google-services.json`; Gradle toma de ahí la clave de Maps (`manifestPlaceholders`), no está escrita en el Manifest.
+- Valores por entorno en `config/<entorno>.json`, leídos con `--dart-define-from-file` en `lib/config/app_env.dart` (por defecto, producción).
+- iOS no tiene flavors y `ios/Runner/GoogleService-Info.plist` sigue en `app-d2d-qm` (producción no tiene app iOS registrada).
+- En Dart no se usa Firestore directamente: el acceso está en los repositorios de `lib/data/`, que usan `FirestoreClient.instance` (`lib/utils/firestore_client.dart`). Nunca `FirebaseFirestore.instance` (apuntaría a `(default)`).
 - En Functions, `getFirestore(process.env.FIRESTORE_DATABASE_ID)`; el valor por proyecto está en `functions/.env.<projectId>`. Los triggers de Firestore deben declarar `database`.
 - Firestore y Functions de producción también los usa el panel: desplegar siempre con `--project prod` y **solo las funciones nombradas** (`--only functions:a,functions:b`); ambos repos usan el codebase `default` y un deploy completo intentaría borrar las funciones del otro.
 
@@ -29,7 +31,10 @@ El **panel web** (Laravel + Filament) vive en `../quick_message_web` y comparte 
 ```bash
 flutter pub get
 flutter analyze                         # debe quedar en "No issues found!"
-flutter run -d <id>                     # debug: incluye el simulador de navegación (kDebugMode)
+flutter test                            # pruebas de modelos y repositorios (fake_cloud_firestore)
+flutter test test/data/repositories_test.dart --plain-name "rechaza"   # una prueba
+flutter run -d <id> --flavor prod --dart-define-from-file=config/prod.json   # debug con el simulador de navegación
+flutter run -d <id> --flavor dev  --dart-define-from-file=config/dev.json    # contra app-d2d-qm (sin facturación)
 scripts/build_release.sh                # APK release por ABI, ofuscado, verifica firma y sube símbolos a Crashlytics
 SUBIR_SIMBOLOS=0 scripts/build_release.sh   # igual, sin subir símbolos (pruebas)
 
@@ -41,18 +46,20 @@ firebase deploy --only firestore:rules --project prod          # firebase.json a
 firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 ```
 
-- No hay pruebas de Flutter (`test/` no existe).
+- `.vscode/launch.json` trae las dos configuraciones (prod y dev). Con flavors, `flutter run` sin `--flavor` falla.
 - `scripts/deploy_functions.sh` está **obsoleto** (sin `--project`, nombres de funciones viejos): no usarlo.
 - Release: subir `version:` en `pubspec.yaml` antes de cada entrega. Firma con `android/key.properties` + `~/keys/quick_message/quickmessage.jks` (SHA-1 `78:3C:26:50:…`); si falta `key.properties`, el build firma con la llave de debug. Guardar `build/symbols/<versión>` (se borra con `flutter clean`). Ver `scripts/README.md`.
 - Reglas de Firestore: probarlas con el emulador (requiere JDK ≥ 21) antes de publicarlas; cualquier escritura nueva de la app necesita su regla.
 
 ## Arquitectura
 
-**Estado:** `Provider` + `ChangeNotifier` (`AuthProvider`, `DeliveryProvider`, `FaqProvider`), creados en `main.dart`. Los providers instancian sus servicios (`lib/services/`); no hay inyección de dependencias. Router `go_router` en `lib/config/routes.dart` con `refreshListenable: authProvider`.
+**Capas:** pantallas (`lib/screens/`) → providers (`ChangeNotifier`: `AuthProvider`, `DeliveryProvider`, `FaqProvider`) → repositorios (`lib/data/`: `DeliveryRepository`, `RouteRepository`, `PaymentRepository`, `FaqRepository`) y servicios (`lib/services/`: tracking, ubicación, Cloud Functions). `main.dart` es la raíz de composición: crea los repositorios y los inyecta por constructor (en pruebas se pasan dobles con `FakeFirebaseFirestore`). Las pantallas no importan `cloud_firestore`. Router `go_router` en `lib/config/routes.dart` con `refreshListenable: authProvider`.
+
+**Datos de Firestore:** los modelos convierten con `lib/models/firestore_parsing.dart` (`fsDate`, `fsDouble`, `fsString`…), que nunca lanzan; los documentos los escriben la app, el panel (PHP) y las Functions con tipos distintos.
 
 **Listeners de Firestore:** `DeliveryProvider._listen(key, ...)` guarda una suscripción por tipo y conductor y la reutiliza (cambiar de pestaña no relee). `resetForSignOut()` las cancela todas; debe llamarse **antes** de `signOut()`, porque con las reglas cerradas un listener vivo sin sesión falla con `PERMISSION_DENIED`.
 
-**Ciclo de una entrega** (`deliveries.status`): `disponible` → `pendiente` (el conductor la acepta, o el panel la asigna) → `enRuta` (al iniciar la ruta) → `entregada` (con `completion`). `firestore.rules` impone cada transición y los campos exactos que puede tocar (`affectedKeys().hasOnly`). La app trabaja en inglés en Firestore (`debtorName`, `status`…); el panel traduce en `MapeadorEntregaFirestore`.
+**Ciclo de una entrega** (`deliveries.status`): `disponible` → `pendiente` (el conductor la acepta con transacción en `DeliveryRepository.accept`, o el panel la asigna) → `enRuta` (al iniciar la ruta) → `entregada` (con `completion`). `firestore.rules` impone cada transición y los campos exactos que puede tocar (`affectedKeys().hasOnly`). La app trabaja en inglés en Firestore (`debtorName`, `status`…); el panel traduce en `MapeadorEntregaFirestore`.
 
 **Planeación de rutas (servidor, desde 1.0.3)** — detalle en `docs/PLANEACION_RUTAS.md`:
 1. "Iniciar navegación" → `DeliveryProvider.planRoute()` reutiliza el plan vigente si sus paradas restantes siguen pendientes (comprobación local, sin lecturas); si no, llama a la callable `planificarRuta`.
@@ -64,7 +71,13 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 
 **Recuperar contraseña:** callables `sendPasswordResetCode` → `verifyPasswordResetCode` (devuelve `resetToken`) → `confirmPasswordReset`. Código y token con hash, límites de envíos e intentos; la app nunca lee `password_reset_codes`. Los errores de negocio traen `details.reason`; sin `reason` es error de infraestructura y no debe mostrarse como "correo no registrado". Secretos `EMAIL_USER`/`EMAIL_PASSWORD` en Secret Manager.
 
-**Maps:** la clave Android está en `AndroidManifest.xml` y `FirebaseConfig.googleMapsAndroidApiKey` (es la clave Firebase Android de `quick-message-dc139`). Las llamadas HTTP a Google (`GoogleMapsService`) agregan `X-Android-Package`/`X-Android-Cert` leídos de la firma real del APK (`lib/utils/android_signature.dart` + `MainActivity.kt`).
+**Maps y costos de Google:** la app no llama a servicios web de pago de Google. El mapa dibuja los trazos del plan, las distancias de "Deudor" son en línea recta (calculadas en el teléfono) y solo Maps SDK / Navigation SDK usan la clave del flavor. No reintroducir llamadas a Directions/Routes por tarjeta o por parada.
+
+**Fallas de navegación:** `ActiveTrackingScreen` convierte cada `NavigationRouteStatus` en un `_NavigationFailure` tipado (sin conexión, sin GPS, dirección inválida, servicio no disponible, términos) con Reintentar y "Abrir en Google Maps" (`ExternalNavigation`). Se reportan con `AnalyticsService.logNavigationError` (evento `navegacion_error` + no fatal en Crashlytics). El mapa muestra una franja "Sin conexión" (`connectivity_plus`).
+
+**Tarjeta bancaria:** la app nunca guarda ni lee el número. `BankCardService` lo manda a la callable `guardarTarjeta`, que lo cifra (AES-256-GCM, secreto `TARJETA_LLAVE`) y deja `cardNumberCifrado` + `last4`. `cifrarTarjetasEnClaro` (cada hora) cifra lo que llegue en claro de versiones viejas.
+
+**Entregas vencidas:** `liberarEntregasVencidas` (cada hora) regresa a `disponible` las entregas ACEPTADAS en la app (`acceptedAt`) que siguen `pendiente` más de `config/operacion.horasLiberacionPendiente` horas. Hoy está en 0 (desactivado) hasta que el cliente defina el plazo; las asignadas desde el panel no se tocan.
 
 ## Convenciones
 
@@ -78,5 +91,6 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - **Pagos:** la app crea `payments` al completar (monto = `payment` de la entrega, $10 fijo del importador). Las reglas impiden inflar el monto, no los duplicados. El cliente no ha definido la tarifa: no mover a servidor ni cambiar montos.
 - **App Check:** se activará al publicar en Play Store; mientras tanto la app se distribuye como APK y las Functions registran advertencias de App Check (esperado).
 - **Clave de Maps:** pendiente restringirla a la app (SHA-1 de release y de debug) cuando todos los conductores tengan ≥ 1.0.1.
-- **Reglas de `driver_routes`:** cuando todos tengan ≥ 1.0.3, prohibir que la app las cree.
+- **Reglas cuando todos tengan la versión nueva:** prohibir que la app cree `driver_routes` (≥ 1.0.3) y que escriba `bankCard.cardNumber` en `users` (≥ 1.0.5).
+- **Panel web (fase 2):** instrucciones listas para otro chat en `docs/PROMPT_PANEL_WEB.md`.
 - Las preguntas frecuentes de `faqs` son de ejemplo; el usuario cambiará su contenido.
