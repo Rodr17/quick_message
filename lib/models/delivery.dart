@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_parsing.dart';
 
 enum DeliveryStatus { disponible, pendiente, enRuta, entregada }
 
@@ -29,7 +30,7 @@ class Delivery {
   final DeliveryCompletion? completion;
   final String? qrCode;
   final DeliveryType deliveryType;
-  final DateTime deadline;
+  final DateTime? deadline; // null si la entrega no trae fecha límite
   final double payment;
   final double? distance;
   final DateTime createdAt;
@@ -51,7 +52,7 @@ class Delivery {
     this.completion,
     this.qrCode,
     this.deliveryType = DeliveryType.visita,
-    required this.deadline,
+    this.deadline,
     this.payment = 10.0,
     this.distance,
     required this.createdAt,
@@ -60,36 +61,36 @@ class Delivery {
   });
 
   factory Delivery.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = fsData(doc);
     return Delivery(
       id: doc.id,
-      debtorName: data['debtorName'] ?? '',
-      address: data['address'] ?? '',
-      latitude: (data['latitude'] ?? 0).toDouble(),
-      longitude: (data['longitude'] ?? 0).toDouble(),
+      debtorName: fsString(data['debtorName']),
+      address: fsString(data['address']),
+      latitude: fsDouble(data['latitude']),
+      longitude: fsDouble(data['longitude']),
       priority: Priority.values.firstWhere((e) => e.name == data['priority'], orElse: () => Priority.media),
       status: DeliveryStatus.values.firstWhere(
         (e) => e.name == data['status'],
         orElse: () => DeliveryStatus.disponible,
       ),
-      driverId: data['driverId'],
-      assignedAt: data['assignedAt'] != null ? (data['assignedAt'] as Timestamp).toDate() : null,
-      acceptedAt: data['acceptedAt'] != null ? (data['acceptedAt'] as Timestamp).toDate() : null,
-      completedAt: data['completedAt'] != null ? (data['completedAt'] as Timestamp).toDate() : null,
-      completion: data['completion'] != null ? DeliveryCompletion.fromMap(data['completion']) : null,
-      qrCode: data['qrCode'],
+      driverId: fsStringOrNull(data['driverId']),
+      assignedAt: fsDate(data['assignedAt']),
+      acceptedAt: fsDate(data['acceptedAt']),
+      completedAt: fsDate(data['completedAt']),
+      completion: fsMap(data['completion']) != null ? DeliveryCompletion.fromMap(fsMap(data['completion'])!) : null,
+      qrCode: fsStringOrNull(data['qrCode']),
       deliveryType: DeliveryType.values.firstWhere(
         (e) => e.name == (data['deliveryType'] as String?)?.toLowerCase(),
         orElse: () => DeliveryType.visita,
       ),
-      deadline: data['deadline'] != null ? (data['deadline'] as Timestamp).toDate() : DateTime.parse('0000-01-01'),
-      payment: (data['payment'] ?? 00.0).toDouble(),
-      distance: data['distance'] != null ? (data['distance'] as num).toDouble() : null,
+      deadline: fsDate(data['deadline']),
+      payment: fsDouble(data['payment']),
+      distance: fsDoubleOrNull(data['distance']),
       // El importador del panel aún no escribe createdAt: se usa la fecha de
       // aceptación/asignación como respaldo para no inventar "ahora".
       createdAt: _fecha(data['createdAt']) ?? _fecha(data['acceptedAt']) ?? _fecha(data['assignedAt']) ?? DateTime.now(),
-      routeOrder: data['routeOrder'],
-      routeId: data['routeId'],
+      routeOrder: fsIntOrNull(data['routeOrder']),
+      routeId: fsStringOrNull(data['routeId']),
     );
   }
 
@@ -114,7 +115,7 @@ class Delivery {
       'completion': completion?.toMap(),
       'qrCode': qrCode,
       'deliveryType': deliveryType.name,
-      'deadline': Timestamp.fromDate(deadline),
+      'deadline': deadline != null ? Timestamp.fromDate(deadline!) : null,
       'payment': payment,
       'distance': distance,
       'createdAt': Timestamp.fromDate(createdAt),
@@ -194,7 +195,7 @@ class DeliveryCompletion {
       notes: map['notes'] ?? '',
       photoEvidenceUrl: map['photoEvidenceUrl'],
       qrScanned: map['qrScanned'],
-      visitResult: map['visitResult'] != null ? VisitResult.fromMap(map['visitResult']) : null,
+      visitResult: fsMap(map['visitResult']) != null ? VisitResult.fromMap(fsMap(map['visitResult'])!) : null,
     );
   }
 
@@ -224,8 +225,8 @@ class VisitResult {
       mainResult: map['mainResult'] ?? '',
       subResult: map['subResult'],
       alternatePhone: map['alternatePhone'],
-      paymentDate: map['paymentDate'] != null ? (map['paymentDate'] as Timestamp).toDate() : null,
-      paymentAmount: map['paymentAmount'] != null ? (map['paymentAmount'] as num).toDouble() : null,
+      paymentDate: fsDate(map['paymentDate']),
+      paymentAmount: fsDoubleOrNull(map['paymentAmount']),
     );
   }
 

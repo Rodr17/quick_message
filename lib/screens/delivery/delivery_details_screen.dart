@@ -500,7 +500,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
           );
   }
 
-  String _formatDate(DateTime date) {
+  String _formatDate(DateTime? date) {
+    if (date == null) return 'Sin fecha límite';
     const months = [
       'Enero',
       'Febrero',

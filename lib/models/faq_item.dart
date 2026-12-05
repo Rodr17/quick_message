@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_parsing.dart';
 
 class FaqItem {
   final String id;
@@ -16,13 +17,13 @@ class FaqItem {
   });
 
   factory FaqItem.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = fsData(doc);
     return FaqItem(
       id: doc.id,
       question: data['question'] ?? '',
       answer: data['answer'] ?? '',
       order: data['order'] ?? 0,
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      createdAt: fsDate(data['createdAt']) ?? DateTime.now(),
     );
   }
 

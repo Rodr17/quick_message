@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_parsing.dart';
 
 class AppUser {
   final String id;
@@ -28,19 +29,19 @@ class AppUser {
   });
 
   factory AppUser.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = fsData(doc);
     return AppUser(
       id: doc.id,
       email: data['email'] ?? '',
       fullName: data['fullName'] ?? '',
       phoneNumber: data['phoneNumber'] ?? '',
       gender: data['gender'] ?? '',
-      dateOfBirth: (data['dateOfBirth'] as Timestamp).toDate(),
+      dateOfBirth: fsDate(data['dateOfBirth']) ?? DateTime(1900),
       avatarUrl: data['avatarUrl'],
-      documents: Map<String, String>.from(data['documents'] ?? {}),
-      bankCard: data['bankCard'] != null ? BankCard.fromMap(data['bankCard']) : null,
+      documents: (fsMap(data['documents']) ?? {}).map((k, v) => MapEntry(k, fsString(v))),
+      bankCard: fsMap(data['bankCard']) != null ? BankCard.fromMap(fsMap(data['bankCard'])!) : null,
       termsAccepted: data['termsAccepted'] ?? false,
-      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      createdAt: fsDate(data['createdAt']) ?? DateTime.now(),
     );
   }
 

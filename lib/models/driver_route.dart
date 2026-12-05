@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_parsing.dart';
 import 'delivery.dart';
 
 enum RouteStatus {
@@ -76,26 +77,26 @@ class DriverRoute {
 
   // Factory constructor desde Firestore
   factory DriverRoute.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = fsData(doc);
 
     return DriverRoute(
       routeId: doc.id,
-      driverId: data['driverId'] ?? '',
+      driverId: fsString(data['driverId']),
       deliveryIds: List<String>.from(data['deliveryIds'] ?? []),
       deliveries: [], // Se cargarán por separado
       status: RouteStatus.values.firstWhere((e) => e.name == data['status'], orElse: () => RouteStatus.planned),
-      createdAt: data['createdAt'] != null ? (data['createdAt'] as Timestamp).toDate() : DateTime.now(),
-      startedAt: data['startedAt'] != null ? (data['startedAt'] as Timestamp).toDate() : null,
-      completedAt: data['completedAt'] != null ? (data['completedAt'] as Timestamp).toDate() : null,
-      totalDistance: (data['totalDistance'] ?? 0).toDouble(),
-      estimatedTime: (data['estimatedTime'] ?? 0).toDouble(),
+      createdAt: fsDate(data['createdAt']) ?? DateTime.now(),
+      startedAt: fsDate(data['startedAt']),
+      completedAt: fsDate(data['completedAt']),
+      totalDistance: fsDouble(data['totalDistance']),
+      estimatedTime: fsDouble(data['estimatedTime']),
       currentDeliveryIndex: (data['currentDeliveryIndex'] as num?)?.toInt() ?? 0,
       version: (data['version'] as num?)?.toInt() ?? 1,
       stops: (data['paradas'] as List? ?? [])
           .whereType<Map>()
           .map((m) => RouteStop.fromMap(Map<String, dynamic>.from(m)))
           .toList(),
-      encodedPolylines: (data['trazos'] as List? ?? []).map((t) => t as String?).toList(),
+      encodedPolylines: (data['trazos'] is List ? data['trazos'] as List : const []).map((t) => t is String ? t : null).toList(),
       stopsPerPolyline: (data['paradasPorTrazo'] as num?)?.toInt() ?? 11,
       pendingOutsidePlan: (data['pendientesFueraDelPlan'] as num?)?.toInt() ?? 0,
     );

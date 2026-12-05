@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firestore_parsing.dart';
 
 enum PaymentStatus {
   pending,
@@ -32,19 +33,19 @@ class Payment {
   });
 
   factory Payment.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+    final data = fsData(doc);
     
     return Payment(
       id: doc.id,
       deliveryId: data['deliveryId'] ?? '',
       driverId: data['driverId'] ?? '',
-      amount: (data['amount'] ?? 0).toDouble(),
+      amount: fsDouble(data['amount']),
       status: PaymentStatus.values.firstWhere(
         (e) => e.name == (data['status'] as String?)?.toLowerCase(),
         orElse: () => PaymentStatus.pending,
       ),
-      createdAt: data['createdAt'] != null ? (data['createdAt'] as Timestamp).toDate() : DateTime.now(),
-      paidAt: data['paidAt'] != null ? (data['paidAt'] as Timestamp).toDate() : null,
+      createdAt: fsDate(data['createdAt']) ?? DateTime.now(),
+      paidAt: fsDate(data['paidAt']),
     );
   }
 

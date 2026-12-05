@@ -701,7 +701,8 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  String _formatDate(DateTime date) {
+  String _formatDate(DateTime? date) {
+    if (date == null) return 'Sin fecha';
     return '${date.day}/${date.month}/${date.year}';
   }
 }
