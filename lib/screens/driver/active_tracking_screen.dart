@@ -3,12 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_navigation_flutter/google_navigation_flutter.dart';
 import 'package:quick_message/config/app_spacing.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
-import '../../utils/firestore_client.dart';
 import '../../providers/delivery_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
@@ -62,28 +60,14 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     final driverId = authProvider.firebaseUser!.uid;
 
     try {
-      // 1. Cargar ruta desde Firestore
-      final routeDoc = await FirestoreClient.instance.collection('driver_routes').doc(widget.routeId).get();
-
-      if (!routeDoc.exists || !mounted) {
+      // 1. Ruta y sus entregas en orden (vía DeliveryProvider → repositorios;
+      //    solo se leen de Firestore las entregas que no están en memoria).
+      final route = await deliveryProvider.loadRoute(widget.routeId);
+      if (route == null || !mounted) {
         if (mounted) Navigator.pop(context);
         return;
       }
-
-      final route = DriverRoute.fromFirestore(routeDoc);
-
-      // 2. Entregas del plan en su orden. Se toman de las que la app ya tiene
-      //    en memoria (listener de pendientes); solo se leen de Firestore las
-      //    que falten (p. ej. ya entregadas en esta misma ruta).
-      final known = {for (final d in deliveryProvider.pendingDeliveries) d.id: d};
-      final missingIds = route.deliveryIds.where((id) => !known.containsKey(id)).toList();
-      final missingDocs = await Future.wait(
-        missingIds.map((id) => FirestoreClient.instance.collection('deliveries').doc(id).get()),
-      );
-      for (final doc in missingDocs.where((d) => d.exists)) {
-        known[doc.id] = Delivery.fromFirestore(doc);
-      }
-      final allDeliveries = route.deliveryIds.where(known.containsKey).map((id) => known[id]!).toList();
+      final allDeliveries = await deliveryProvider.loadRouteDeliveries(route);
 
       // Solo las pendientes/en ruta (no entregadas aún)
       final pendingDeliveries = allDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
@@ -264,6 +248,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       final currentId = _currentDelivery!.id;
       final currentIndex = _activeRoute!.deliveries.indexWhere((d) => d.id == currentId);
       final driverId = context.read<AuthProvider>().firebaseUser!.uid;
+      final deliveryProvider = context.read<DeliveryProvider>();
 
       // Marcar como entregada localmente
       final updatedDeliveries = _activeRoute!.deliveries.map((d) {
@@ -311,11 +296,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
       // Persistir el avance de la ruta y regresar el seguimiento a "en ruta"
       // (no se espera: un fallo de red no debe bloquear al conductor).
-      FirestoreClient.instance
-          .collection('driver_routes')
-          .doc(widget.routeId)
-          .update({'currentDeliveryIndex': currentIndex + 1})
-          .catchError((Object e) => debugPrint('No se pudo guardar el avance de la ruta: $e'));
+      deliveryProvider.saveRouteProgress(widget.routeId, currentIndex + 1);
       TrackingService().markDeparture(driverId: driverId, deliveryId: currentId);
 
       final remainingDeliveries = updatedDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
@@ -374,10 +355,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     await _distanceSub?.cancel();
     _distanceSub = null;
 
-    await FirestoreClient.instance.collection('driver_routes').doc(widget.routeId).update({
-      'status': RouteStatus.completed.name,
-      'completedAt': FieldValue.serverTimestamp(),
-    });
+    await deliveryProvider.completeRoute(widget.routeId);
 
     // Marcar `status='completed'` y limpiar el doc `driver_tracking/{driverId}`
     // para que el panel web deje de mostrar al conductor en vivo.

@@ -10,6 +10,10 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 import 'config/routes.dart';
 import 'config/app_theme.dart';
+import 'data/delivery_repository.dart';
+import 'data/faq_repository.dart';
+import 'data/payment_repository.dart';
+import 'data/route_repository.dart';
 import 'providers/auth_provider.dart';
 import 'providers/delivery_provider.dart';
 import 'providers/faq_provider.dart';
@@ -105,9 +109,17 @@ class _QuickMessageState extends State<QuickMessage> {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        // Raíz de composición: los repositorios (lib/data/) se crean aquí una
+        // sola vez y se inyectan; en pruebas se reemplazan por dobles.
         ChangeNotifierProvider(create: (_) => AuthProvider()),
-        ChangeNotifierProvider(create: (_) => DeliveryProvider()),
-        ChangeNotifierProvider(create: (_) => FaqProvider()),
+        ChangeNotifierProvider(
+          create: (_) => DeliveryProvider(
+            deliveries: DeliveryRepository(),
+            routes: RouteRepository(),
+            payments: PaymentRepository(),
+          ),
+        ),
+        ChangeNotifierProvider(create: (_) => FaqProvider(repository: FaqRepository())),
       ],
       child: Builder(
         builder: (context) {
