@@ -9,7 +9,6 @@ import '../../config/app_spacing.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
-import '../../services/google_maps_service.dart';
 
 class MenuScreen extends StatefulWidget {
   const MenuScreen({super.key});
@@ -22,8 +21,6 @@ class _MenuScreenState extends State<MenuScreen> {
   Priority? _selectedPriority;
   bool _isListView = false; // false = carrusel, true = lista
 
-  final GoogleMapsService _googleMapsService = GoogleMapsService();
-  final Map<String, double?> _distanceCache = {}; // Cache de distancias calculadas
 
   @override
   void initState() {
@@ -535,91 +532,16 @@ class _MenuScreenState extends State<MenuScreen> {
         .join(' ');
   }
 
+  /// Distancia en línea recta desde la ubicación actual. Se calcula en el
+  /// teléfono, sin costo. Antes se pedía a Google una ruta con tráfico por cada
+  /// tarjeta y se repetía con cada cambio de posición (cientos de solicitudes
+  /// de pago con muchas entregas).
   String _calculateDistance(Delivery delivery, DeliveryProvider deliveryProvider) {
     final currentPosition = deliveryProvider.currentPosition;
-
-    if (currentPosition == null) {
-      return 'Calculando...';
-    }
-
-    final cacheKey = '${delivery.id}_${currentPosition.latitude}_${currentPosition.longitude}';
-
-    // Si ya está en cache, usar ese valor
-    if (_distanceCache.containsKey(cacheKey)) {
-      final cachedDistance = _distanceCache[cacheKey];
-      if (cachedDistance != null) {
-        return _formatDistance(cachedDistance);
-      }
-    }
-
-    // Calcular distancia en línea recta como valor inicial
-    final straightDistance = Geolocator.distanceBetween(
-      currentPosition.latitude,
-      currentPosition.longitude,
-      delivery.latitude,
-      delivery.longitude,
+    if (currentPosition == null) return 'Calculando...';
+    return _formatDistance(
+      Geolocator.distanceBetween(currentPosition.latitude, currentPosition.longitude, delivery.latitude, delivery.longitude),
     );
-
-    // Iniciar cálculo asíncrono de distancia real considerando tráfico
-    _calculateRouteDistance(delivery, currentPosition, cacheKey);
-
-    // Retornar distancia en línea recta con indicador de aproximación
-    return '~${_formatDistance(straightDistance)}';
-  }
-
-  /// Calcula la distancia de ruta real de forma asíncrona
-  Future<void> _calculateRouteDistance(Delivery delivery, Position currentPosition, String cacheKey) async {
-    // Evitar calcular si ya está en proceso
-    if (_distanceCache.containsKey(cacheKey)) {
-      return;
-    }
-
-    // Marcar como en proceso
-    _distanceCache[cacheKey] = null;
-
-    try {
-      final routeDistance = await _googleMapsService.calculateRouteDistance(
-        fromLat: currentPosition.latitude,
-        fromLng: currentPosition.longitude,
-        toLat: delivery.latitude,
-        toLng: delivery.longitude,
-        travelMode: 'driving',
-        considerTraffic: true, // Considerar tráfico en tiempo real
-      );
-
-      if (routeDistance != null && mounted) {
-        setState(() {
-          _distanceCache[cacheKey] = routeDistance;
-        });
-      } else {
-        // Si falla la API, usar distancia en línea recta
-        final straightDistance = Geolocator.distanceBetween(
-          currentPosition.latitude,
-          currentPosition.longitude,
-          delivery.latitude,
-          delivery.longitude,
-        );
-        if (mounted) {
-          setState(() {
-            _distanceCache[cacheKey] = straightDistance;
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('❌ Error calculando distancia para ${delivery.id}: $e');
-      // Usar distancia en línea recta como fallback
-      final straightDistance = Geolocator.distanceBetween(
-        currentPosition.latitude,
-        currentPosition.longitude,
-        delivery.latitude,
-        delivery.longitude,
-      );
-      if (mounted) {
-        setState(() {
-          _distanceCache[cacheKey] = straightDistance;
-        });
-      }
-    }
   }
 
   /// Formatea la distancia en metros o kilómetros

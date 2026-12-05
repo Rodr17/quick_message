@@ -86,8 +86,6 @@ dependencies:
 
   # HTTP
   http: ^1.6.0
-  dio: ^5.4.0
-
   # SVG
   flutter_svg: ^2.2.3
 
