@@ -5,8 +5,8 @@ import 'package:provider/provider.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
-import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/bank_card_service.dart';
 import '../../widgets/common/custom_input_field.dart';
 import '../../widgets/common/gradient_button.dart';
 
@@ -34,7 +34,6 @@ class _BankCardScreenState extends State<BankCardScreen> {
     final bankCard = context.read<AuthProvider>().appUser?.bankCard;
     if (bankCard != null) {
       _holderNameController.text = bankCard.holderName;
-      _cardNumberController.text = bankCard.cardNumber;
       _bankNameController.text = bankCard.bankName;
     }
   }
@@ -54,14 +53,22 @@ class _BankCardScreenState extends State<BankCardScreen> {
     final authProvider = context.read<AuthProvider>();
     final existing = authProvider.appUser?.bankCard;
 
-    final bankCard = BankCard(
-      holderName: _holderNameController.text.trim(),
-      cardNumber: _cardNumberController.text.trim(),
-      bankName: _bankNameController.text.trim(),
-      signatureUrl: existing?.signatureUrl,
-    );
-
-    final success = await authProvider.updateUserProfile({'bankCard': bankCard.toMap()});
+    // El número se cifra en el servidor; si el campo queda vacío se conserva el actual.
+    bool success;
+    String? error;
+    try {
+      await BankCardService().save(
+        holderName: _holderNameController.text.trim(),
+        bankName: _bankNameController.text.trim(),
+        cardNumber: _cardNumberController.text.trim(),
+        signatureUrl: existing?.signatureUrl,
+      );
+      await authProvider.reloadUser();
+      success = true;
+    } on BankCardException catch (e) {
+      success = false;
+      error = e.message;
+    }
 
     if (!mounted) return;
     setState(() => _isSaving = false);
@@ -73,7 +80,7 @@ class _BankCardScreenState extends State<BankCardScreen> {
       context.pop();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(authProvider.errorMessage ?? 'Error al guardar'), backgroundColor: AppColors.errorRed),
+        SnackBar(content: Text(error ?? 'Error al guardar'), backgroundColor: AppColors.errorRed),
       );
     }
   }
@@ -154,15 +161,24 @@ class _BankCardScreenState extends State<BankCardScreen> {
 
                     SizedBox(height: AppSpacing.xl),
 
-                    CustomInputField(
-                      label: 'Número de tarjeta',
-                      controller: _cardNumberController,
-                      hintText: '0000 0000 0000 0000',
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) return 'Por favor ingresa el número';
-                        return null;
+                    Builder(
+                      builder: (context) {
+                        // El número completo no se puede leer: solo se muestran los
+                        // últimos 4 dígitos. Escribirlo de nuevo solo si cambia.
+                        final masked = context.read<AuthProvider>().appUser?.bankCard?.maskedNumber ?? '';
+                        return CustomInputField(
+                          label: masked.isEmpty ? 'Número de tarjeta o CLABE' : 'Número de tarjeta o CLABE (actual $masked)',
+                          controller: _cardNumberController,
+                          hintText: masked.isEmpty ? '0000 0000 0000 0000' : 'Déjalo vacío para conservar $masked',
+                          keyboardType: TextInputType.number,
+                          textInputAction: TextInputAction.next,
+                          validator: (value) {
+                            final digits = (value ?? '').replaceAll(RegExp(r'[\s-]'), '');
+                            if (digits.isEmpty) return masked.isEmpty ? 'Por favor ingresa el número' : null;
+                            if (!RegExp(r'^\d{15,19}$').hasMatch(digits)) return 'Debe tener de 15 a 19 dígitos';
+                            return null;
+                          },
+                        );
                       },
                     ),
 

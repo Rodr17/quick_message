@@ -7,6 +7,7 @@ import '../../../config/app_colors.dart';
 import '../../../config/app_text_styles.dart';
 import '../../../config/app_spacing.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../services/bank_card_service.dart';
 import '../../../services/storage_service.dart';
 import '../../../models/user.dart';
 import 'steps/step1_account.dart';
@@ -107,16 +108,18 @@ class _RegisterFlowScreenState extends State<RegisterFlowScreen> {
         signatureUrl = await storageService.uploadSignature(_registrationData['signatureFile'] as File, userId);
       }
 
-      // Update bankCard with signatureUrl
-      BankCard? bankCard = _registrationData['bankCard'];
-      if (bankCard != null && signatureUrl != null) {
-        bankCard = BankCard(
-          holderName: bankCard.holderName,
-          cardNumber: bankCard.cardNumber,
-          bankName: bankCard.bankName,
-          signatureUrl: signatureUrl,
-        );
-      }
+      // Tarjeta capturada en el paso 4. El perfil se crea SIN el número; el
+      // número se cifra en el servidor (guardarTarjeta) justo después.
+      final BankCard? captured = _registrationData['bankCard'];
+      final digits = (captured?.cardNumber ?? '').replaceAll(RegExp(r'\D'), '');
+      final BankCard? bankCard = captured == null
+          ? null
+          : BankCard(
+              holderName: captured.holderName,
+              bankName: captured.bankName,
+              signatureUrl: signatureUrl,
+              last4: digits.length >= 4 ? digits.substring(digits.length - 4) : null,
+            );
 
       // Create user document
       final user = AppUser(
@@ -135,10 +138,29 @@ class _RegisterFlowScreenState extends State<RegisterFlowScreen> {
 
       final profileSuccess = await authProvider.createUserProfile(user);
 
+      // Guardar el número de la tarjeta cifrado en el servidor. Si falla, el
+      // registro sigue y el conductor puede completarla en Perfil > Tarjeta.
+      String? cardWarning;
+      if (profileSuccess && captured != null && digits.isNotEmpty) {
+        try {
+          await BankCardService().save(
+            holderName: captured.holderName,
+            bankName: captured.bankName,
+            cardNumber: digits,
+            signatureUrl: signatureUrl,
+          );
+        } on BankCardException catch (e) {
+          cardWarning = '${e.message} Puedes capturarla después en Perfil > Tarjeta.';
+        }
+      }
+
       if (!mounted) return;
       Navigator.pop(context); // Close loading dialog
 
       if (profileSuccess) {
+        if (cardWarning != null) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(cardWarning)));
+        }
         context.goNamed('home');
       } else {
         ScaffoldMessenger.of(context).showSnackBar(

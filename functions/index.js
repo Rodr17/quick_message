@@ -631,3 +631,94 @@ exports.liberarEntregasVencidas = onSchedule({ schedule: "every 1 hours", timeZo
   }
   console.log(`Liberadas ${vencidas.size} entregas aceptadas hace más de ${horas} h sin iniciar ruta`);
 });
+
+// =====================================================
+// 7. Tarjeta bancaria cifrada
+// =====================================================
+//
+// El número de tarjeta (o CLABE) se cifra en el servidor con AES-256-GCM y una
+// llave en Secret Manager (TARJETA_LLAVE, 32 bytes en base64). En Firestore
+// solo queda el texto cifrado y los últimos 4 dígitos para mostrarlos. La app
+// nunca ve la llave. Los datos que aún estén en claro (versiones anteriores de
+// la app o registros viejos) los cifra el barrido programado.
+
+const tarjetaLlave = defineSecret("TARJETA_LLAVE");
+
+function llaveTarjeta() {
+  const llave = Buffer.from(tarjetaLlave.value() || "", "base64");
+  if (llave.length !== 32) throw new Error("TARJETA_LLAVE debe ser de 32 bytes en base64");
+  return llave;
+}
+
+/** Formato: v1:<iv>:<tag>:<cifrado>, todo en base64. */
+function cifrarTarjeta(numero) {
+  const iv = crypto.randomBytes(12);
+  const cifrador = crypto.createCipheriv("aes-256-gcm", llaveTarjeta(), iv);
+  const cifrado = Buffer.concat([cifrador.update(numero, "utf8"), cifrador.final()]);
+  return ["v1", iv, cifrador.getAuthTag(), cifrado].map((p) => (typeof p === "string" ? p : p.toString("base64"))).join(":");
+}
+
+/** Solo dígitos; tarjeta (15-16) o CLABE (18). */
+function normalizarNumeroTarjeta(valor) {
+  const digitos = String(valor ?? "").replace(/[\s-]/g, "");
+  return /^\d{15,19}$/.test(digitos) ? digitos : null;
+}
+
+function datosCifradosTarjeta(numero) {
+  return {
+    "bankCard.cardNumberCifrado": cifrarTarjeta(numero),
+    "bankCard.last4": numero.slice(-4),
+    "bankCard.cardNumber": FieldValue.delete(),
+    "bankCard.cifradoEn": FieldValue.serverTimestamp(),
+  };
+}
+
+exports.guardarTarjeta = onCall({ ...OPCIONES_PUBLICAS, secrets: [tarjetaLlave] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Inicia sesión para guardar tu tarjeta", { reason: "UNAUTHENTICATED" });
+
+  const texto = (v, min, max) => {
+    const t = typeof v === "string" ? v.trim() : "";
+    return t.length >= min && t.length <= max ? t : null;
+  };
+  const titular = texto(request.data?.holderName, 2, 120);
+  const banco = texto(request.data?.bankName, 2, 80);
+  if (!titular || !banco) {
+    throw new HttpsError("invalid-argument", "Escribe el nombre del titular y del banco", { reason: "INVALID_FIELDS" });
+  }
+
+  const cambios = { "bankCard.holderName": titular, "bankCard.bankName": banco };
+
+  // El número es opcional al editar: si no viene, se conserva el cifrado actual.
+  if (request.data?.cardNumber != null && String(request.data.cardNumber).trim() !== "") {
+    const numero = normalizarNumeroTarjeta(request.data.cardNumber);
+    if (!numero) {
+      throw new HttpsError("invalid-argument", "El número debe tener de 15 a 19 dígitos (tarjeta o CLABE)", { reason: "INVALID_CARD" });
+    }
+    Object.assign(cambios, datosCifradosTarjeta(numero));
+  }
+
+  const firma = texto(request.data?.signatureUrl, 10, 2000);
+  if (firma) cambios["bankCard.signatureUrl"] = firma;
+
+  const ref = db.collection("users").doc(uid);
+  if (!(await ref.get()).exists) {
+    throw new HttpsError("failed-precondition", "Tu perfil aún no existe", { reason: "NO_PROFILE" });
+  }
+  await ref.update(cambios);
+  return { last4: cambios["bankCard.last4"] ?? null };
+});
+
+exports.cifrarTarjetasEnClaro = onSchedule({ schedule: "every 1 hours", secrets: [tarjetaLlave] }, async () => {
+  // Solo trae usuarios que todavía tienen el número en claro (normalmente 0).
+  const enClaro = await db.collection("users").where("bankCard.cardNumber", ">", "").get();
+  let cifradas = 0;
+  for (const doc of enClaro.docs) {
+    const numero = normalizarNumeroTarjeta(doc.get("bankCard.cardNumber"));
+    // Si el dato guardado no es un número válido, igual se cifra tal cual para no dejarlo en claro.
+    const valor = numero ?? String(doc.get("bankCard.cardNumber"));
+    await doc.ref.update(datosCifradosTarjeta(valor));
+    cifradas++;
+  }
+  if (cifradas) console.log(`Cifradas ${cifradas} tarjetas que estaban en claro`);
+});

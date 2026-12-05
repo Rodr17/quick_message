@@ -50,6 +50,11 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Vuelve a leer el perfil (p. ej. después de que el servidor lo modificó).
+  Future<void> reloadUser() async {
+    if (_firebaseUser != null) await _loadUserData(_firebaseUser!.uid);
+  }
+
   Future<void> _loadUserData(String userId) async {
     try {
       _appUser = await _authService.getUserDocument(userId);

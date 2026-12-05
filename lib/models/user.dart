@@ -63,22 +63,41 @@ class AppUser {
 
 class BankCard {
   final String holderName;
-  final String cardNumber;
   final String bankName;
   final String? signatureUrl;
 
-  BankCard({required this.holderName, required this.cardNumber, required this.bankName, this.signatureUrl});
+  /// Últimos 4 dígitos (el número completo solo existe cifrado en el servidor).
+  final String? last4;
+
+  /// Número completo SOLO para enviarlo a `guardarTarjeta`; nunca se guarda en
+  /// Firestore desde la app ni se lee de vuelta.
+  final String? cardNumber;
+
+  BankCard({
+    required this.holderName,
+    required this.bankName,
+    this.signatureUrl,
+    this.last4,
+    this.cardNumber,
+  });
+
+  /// Número enmascarado para mostrar (p. ej. "•••• 1234").
+  String get maskedNumber => last4 == null || last4!.isEmpty ? '' : '•••• $last4';
 
   factory BankCard.fromMap(Map<String, dynamic> map) {
+    // Registros anteriores al cifrado pueden traer el número en claro hasta que
+    // el barrido del servidor lo cifra: solo se usan sus últimos 4 dígitos.
+    final legacy = fsString(map['cardNumber']).replaceAll(RegExp(r'\D'), '');
     return BankCard(
-      holderName: map['holderName'] ?? '',
-      cardNumber: map['cardNumber'] ?? '',
-      bankName: map['bankName'] ?? '',
-      signatureUrl: map['signatureUrl'],
+      holderName: fsString(map['holderName']),
+      bankName: fsString(map['bankName']),
+      signatureUrl: fsStringOrNull(map['signatureUrl']),
+      last4: fsStringOrNull(map['last4']) ?? (legacy.length >= 4 ? legacy.substring(legacy.length - 4) : null),
     );
   }
 
+  /// Datos no sensibles que la app puede escribir (sin el número).
   Map<String, dynamic> toMap() {
-    return {'holderName': holderName, 'cardNumber': cardNumber, 'bankName': bankName, 'signatureUrl': signatureUrl};
+    return {'holderName': holderName, 'bankName': bankName, 'signatureUrl': signatureUrl, 'last4': last4};
   }
 }
