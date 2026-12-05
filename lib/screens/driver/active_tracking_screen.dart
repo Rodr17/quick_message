@@ -15,6 +15,8 @@ import '../../models/delivery.dart';
 import '../../models/driver_route.dart';
 import '../../services/analytics_service.dart';
 import '../../services/tracking_service.dart';
+import '../../services/external_navigation.dart';
+import '../../widgets/common/gradient_button.dart';
 import '../delivery/delivery_details_screen.dart';
 
 class ActiveTrackingScreen extends StatefulWidget {
@@ -31,7 +33,8 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
   Delivery? _currentDelivery;
   bool _isInitialized = false;
   bool _isCompletingDelivery = false;
-  String? _errorMessage;
+  _NavigationFailure? _failure;
+  Delivery? _failureStop; // parada a la que se intentaba navegar (respaldo externo)
 
   // ── Simulador de ruta (sólo en debug) ───────────────────────────────────
   bool _isSimulating = false;
@@ -99,7 +102,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
         );
         if (!accepted) {
           if (mounted) {
-            setState(() => _errorMessage = 'Debes aceptar las condiciones de servicio para usar la navegación.');
+            setState(() => _failure = const _NavigationFailure(_FailureKind.terminos));
           }
           return;
         }
@@ -111,9 +114,10 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       // 5. Navegar solo a la siguiente parada. El SDK admite máx. 25 paradas
       //    por llamada y cobra por parada: una a la vez nunca toca el límite
       //    y es el cobro mínimo. Al terminar cada entrega se carga la siguiente.
+      _failureStop = pendingDeliveries.first;
       final routeStatus = await _setDestination(pendingDeliveries.first);
       if (routeStatus != NavigationRouteStatus.statusOk) {
-        throw Exception(_routeStatusMessage(routeStatus));
+        throw _NavigationFailure.fromRouteStatus(routeStatus);
       }
 
       // 6. Iniciar guía de giro a giro
@@ -142,9 +146,13 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
         _isInitialized = true;
       });
     } catch (e) {
-      if (mounted) {
-        setState(() => _errorMessage = e.toString());
-      }
+      final failure = e is _NavigationFailure ? e : _NavigationFailure(_FailureKind.desconocido, e.toString());
+      AnalyticsService.instance.logNavigationError(
+        reason: failure.kind.name,
+        routeId: widget.routeId,
+        detail: failure.detail,
+      );
+      if (mounted) setState(() => _failure = failure);
     }
   }
 
@@ -167,22 +175,6 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       ),
     );
   }
-
-  /// Mensaje para el conductor según la causa real (antes todo se reportaba
-  /// como "verifica tu conexión y el API key").
-  String _routeStatusMessage(NavigationRouteStatus status) => switch (status) {
-    NavigationRouteStatus.networkError => 'Sin conexión para calcular la ruta. Verifica tu internet e intenta de nuevo.',
-    NavigationRouteStatus.routeNotFound => 'No se encontró un camino en auto hacia esta entrega.',
-    NavigationRouteStatus.locationUnavailable ||
-    NavigationRouteStatus.locationUnknown => 'No se pudo obtener tu ubicación. Activa el GPS e intenta de nuevo.',
-    NavigationRouteStatus.quotaExceeded ||
-    NavigationRouteStatus.quotaCheckFailed => 'El servicio de navegación está saturado. Intenta en unos minutos.',
-    NavigationRouteStatus.apiKeyNotAuthorized => 'La navegación no está autorizada para esta app. Contacta a soporte.',
-    NavigationRouteStatus.waypointError ||
-    NavigationRouteStatus.duplicateWaypointsError ||
-    NavigationRouteStatus.noWaypointsError => 'La ubicación de la entrega no es válida. Repórtala a soporte.',
-    _ => 'No se pudo calcular la ruta (${status.name}). Intenta de nuevo.',
-  };
 
   void _onRemainingDistanceChanged(RemainingTimeOrDistanceChangedEvent event) {
     if (!mounted || _isNearDestination) return;
@@ -288,10 +280,24 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
         final status = await _setDestination(nextDelivery);
         if (status == NavigationRouteStatus.statusOk) {
           await GoogleMapsNavigator.startGuidance();
-        } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_routeStatusMessage(status)), backgroundColor: AppColors.errorRed),
-          );
+        } else {
+          final failure = _NavigationFailure.fromRouteStatus(status);
+          AnalyticsService.instance.logNavigationError(reason: failure.kind.name, routeId: widget.routeId);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(failure.message),
+                duration: const Duration(seconds: 8),
+                action: SnackBarAction(
+                  label: 'Abrir en Maps',
+                  onPressed: () => ExternalNavigation.openInGoogleMaps(
+                    latitude: nextDelivery.latitude,
+                    longitude: nextDelivery.longitude,
+                  ),
+                ),
+              ),
+            );
+          }
         }
         // La nueva ruta termina la simulación anterior: si estaba activa,
         // se reanuda sobre el siguiente tramo (antes el conductor "se quedaba
@@ -420,7 +426,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_errorMessage != null) return _buildErrorState();
+    if (_failure != null) return _buildErrorState(_failure!);
     if (!_isInitialized) return _buildLoadingState();
 
     final completedCount = _activeRoute!.deliveries.where((d) => d.status == DeliveryStatus.entregada).length;
@@ -532,28 +538,70 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     );
   }
 
-  Widget _buildErrorState() {
+  /// Pantalla de falla: causa en lenguaje claro y salidas para no detener al
+  /// conductor (reintentar o navegar con Google Maps hacia la parada).
+  Widget _buildErrorState(_NavigationFailure failure) {
+    final stop = _failureStop;
     return Scaffold(
+      backgroundColor: AppColors.backgroundWhite,
       appBar: AppBar(
-        title: const Text('Error de navegación'),
-        backgroundColor: AppColors.errorRed,
-        foregroundColor: Colors.white,
+        title: Text('Navegación', style: AppTextStyles.appBarTitle),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.black), onPressed: () => Navigator.pop(context)),
       ),
-      body: Center(
+      body: SafeArea(
         child: Padding(
-          padding: EdgeInsets.all(24.r),
+          padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.error_outline, color: AppColors.errorRed, size: 64),
-              SizedBox(height: 16.h),
-              Text(_errorMessage ?? 'Error desconocido', textAlign: TextAlign.center, style: AppTextStyles.bodyMedium),
-              SizedBox(height: 24.h),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Volver'),
-              ),
+              const Spacer(),
+              Icon(failure.icon, size: 72.r, color: AppColors.textSecondary),
+              SizedBox(height: 20.h),
+              Text(failure.title, textAlign: TextAlign.center, style: AppTextStyles.heading2),
+              SizedBox(height: 12.h),
+              Text(failure.message, textAlign: TextAlign.center, style: AppTextStyles.bodyMedium),
+              if (stop != null) ...[
+                SizedBox(height: 16.h),
+                Text(
+                  'Siguiente parada: ${stop.address}',
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+                ),
+              ],
+              const Spacer(),
+              if (failure.canRetry)
+                GradientButton(
+                  text: 'Reintentar',
+                  onPressed: () {
+                    setState(() => _failure = null);
+                    _initializeRoute();
+                  },
+                ),
+              if (stop != null && failure.canOpenExternally) ...[
+                SizedBox(height: 12.h),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48.h,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.navigation_outlined),
+                    label: const Text('Abrir en Google Maps'),
+                    onPressed: () async {
+                      final opened = await ExternalNavigation.openInGoogleMaps(
+                        latitude: stop.latitude,
+                        longitude: stop.longitude,
+                      );
+                      if (!opened && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('No hay una app de mapas instalada para abrir la ruta.')),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+              SizedBox(height: 8.h),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Volver')),
             ],
           ),
         ),
@@ -748,4 +796,63 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       debugPrint('No se pudo limpiar driver_tracking al salir: $e');
     }
   }
+}
+
+enum _FailureKind { sinConexion, sinUbicacion, direccionInvalida, servicioNoDisponible, terminos, desconocido }
+
+/// Falla de navegación tipada: cada causa decide su icono, texto y salidas.
+class _NavigationFailure implements Exception {
+  final _FailureKind kind;
+  final String detail;
+
+  const _NavigationFailure(this.kind, [this.detail = '']);
+
+  factory _NavigationFailure.fromRouteStatus(NavigationRouteStatus status) => _NavigationFailure(
+    switch (status) {
+      NavigationRouteStatus.networkError => _FailureKind.sinConexion,
+      NavigationRouteStatus.locationUnavailable || NavigationRouteStatus.locationUnknown => _FailureKind.sinUbicacion,
+      NavigationRouteStatus.routeNotFound ||
+      NavigationRouteStatus.waypointError ||
+      NavigationRouteStatus.duplicateWaypointsError ||
+      NavigationRouteStatus.noWaypointsError => _FailureKind.direccionInvalida,
+      NavigationRouteStatus.quotaExceeded ||
+      NavigationRouteStatus.quotaCheckFailed ||
+      NavigationRouteStatus.apiKeyNotAuthorized => _FailureKind.servicioNoDisponible,
+      _ => _FailureKind.desconocido,
+    },
+    status.name,
+  );
+
+  IconData get icon => switch (kind) {
+    _FailureKind.sinConexion => Icons.wifi_off_rounded,
+    _FailureKind.sinUbicacion => Icons.location_off_outlined,
+    _FailureKind.direccionInvalida => Icons.wrong_location_outlined,
+    _FailureKind.servicioNoDisponible => Icons.cloud_off_outlined,
+    _FailureKind.terminos => Icons.gavel_outlined,
+    _FailureKind.desconocido => Icons.error_outline,
+  };
+
+  String get title => switch (kind) {
+    _FailureKind.sinConexion => 'Sin conexión',
+    _FailureKind.sinUbicacion => 'No encontramos tu ubicación',
+    _FailureKind.direccionInvalida => 'No hay camino a esta dirección',
+    _FailureKind.servicioNoDisponible => 'Navegación no disponible',
+    _FailureKind.terminos => 'Acepta las condiciones',
+    _FailureKind.desconocido => 'No se pudo iniciar la navegación',
+  };
+
+  String get message => switch (kind) {
+    _FailureKind.sinConexion => 'Revisa tus datos o Wi-Fi y vuelve a intentar. Mientras tanto puedes llegar con Google Maps.',
+    _FailureKind.sinUbicacion => 'Activa el GPS y la ubicación precisa del teléfono, y vuelve a intentar.',
+    _FailureKind.direccionInvalida =>
+      'La ubicación registrada de esta entrega no permite trazar una ruta en auto. Intenta con Google Maps o repórtala a soporte.',
+    _FailureKind.servicioNoDisponible =>
+      'El servicio de navegación no responde en este momento. Usa Google Maps para no detener tu ruta.',
+    _FailureKind.terminos => 'Para usar la navegación debes aceptar las condiciones de servicio de Google.',
+    _FailureKind.desconocido => 'Ocurrió un problema inesperado. Vuelve a intentar o usa Google Maps.',
+  };
+
+  bool get canRetry => true;
+
+  bool get canOpenExternally => kind != _FailureKind.terminos;
 }

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
@@ -34,9 +36,17 @@ class _MapScreenState extends State<MapScreen> {
   String _lastAllDeliveryIds = '';
   DeliveryType? _deliveryTypeFilter;
 
+  bool _offline = false;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+
   @override
   void initState() {
     super.initState();
+    // Aviso de "sin conexión": solo informa, no bloquea lo que ya está cargado.
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final offline = results.every((r) => r == ConnectivityResult.none);
+      if (mounted && offline != _offline) setState(() => _offline = offline);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeMap();
     });
@@ -44,6 +54,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _connectivitySub?.cancel();
     _mapController?.dispose();
     super.dispose();
   }
@@ -236,10 +247,13 @@ class _MapScreenState extends State<MapScreen> {
       if (!mounted) return;
 
       if (routeId == null) {
+        AnalyticsService.instance.logNavigationError(reason: 'planeacion', detail: deliveryProvider.errorMessage);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(deliveryProvider.errorMessage ?? 'No se pudo planear la ruta'),
             backgroundColor: AppColors.errorRed,
+            duration: const Duration(seconds: 8),
+            action: SnackBarAction(label: 'Reintentar', textColor: Colors.white, onPressed: _startNavigation),
           ),
         );
         return;
@@ -487,6 +501,36 @@ class _MapScreenState extends State<MapScreen> {
 
               // Bottom sheet for selected delivery
               if (deliveryProvider.selectedDelivery != null) _buildBottomSheet(deliveryProvider.selectedDelivery!),
+              // Aviso de sin conexión (no bloquea el mapa ya cargado)
+              if (_offline)
+                Positioned(
+                  top: MediaQuery.paddingOf(context).top + 8.h,
+                  left: 16.w,
+                  right: 80.w,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Material(
+                      elevation: 3,
+                      color: const Color(0xFF424242),
+                      borderRadius: BorderRadius.circular(12.r),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                        child: Row(
+                          children: [
+                            Icon(Icons.wifi_off_rounded, color: Colors.white, size: 20.r),
+                            SizedBox(width: 10.w),
+                            Expanded(
+                              child: Text(
+                                'Sin conexión. Tus entregas y la ruta se actualizarán al reconectar.',
+                                style: AppTextStyles.bodySmall.copyWith(color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },

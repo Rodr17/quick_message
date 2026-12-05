@@ -1,3 +1,4 @@
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_performance/firebase_performance.dart';
 import 'package:flutter/foundation.dart';
@@ -114,4 +115,34 @@ class AnalyticsService {
 
   Future<void> logMapFilterApplied({required String filterType}) =>
       _logEvent('map_filter_applied', {'filter_type': filterType});
+
+  /// Falla de navegación o planeación: evento de Analytics (para tableros y
+  /// alertas) y error no fatal en Crashlytics con el contexto. Sin escrituras
+  /// en Firestore.
+  Future<void> logNavigationError({required String reason, String? routeId, String? detail}) async {
+    await _logEvent('navegacion_error', {
+      'motivo': reason,
+      'route_id': ?routeId,
+    });
+    try {
+      await FirebaseCrashlytics.instance.recordError(
+        NavigationFailureReport(reason, detail),
+        null,
+        reason: 'navegacion_error: $reason${routeId != null ? ' (ruta $routeId)' : ''}',
+        fatal: false,
+      );
+    } catch (e) {
+      debugPrint('⚠️ Crashlytics recordError: $e');
+    }
+  }
+}
+
+/// Error no fatal que se reporta a Crashlytics cuando falla la navegación.
+class NavigationFailureReport implements Exception {
+  final String reason;
+  final String? detail;
+  NavigationFailureReport(this.reason, this.detail);
+
+  @override
+  String toString() => 'NavigationFailure($reason)${detail != null ? ': $detail' : ''}';
 }

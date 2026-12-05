@@ -247,11 +247,20 @@ class DeliveryProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Actualizar estado a pendiente y agregar timestamp de aceptación
-      await _firestore.collection('deliveries').doc(deliveryId).update({
-        'status': DeliveryStatus.pendiente.name,
-        'driverId': driverId,
-        'acceptedAt': FieldValue.serverTimestamp(),
+      // Transacción: confirma en el servidor que sigue disponible antes de
+      // tomarla. Si otro conductor la aceptó un instante antes, el conductor
+      // ve un mensaje claro en vez de un error de permisos.
+      final ref = _firestore.collection('deliveries').doc(deliveryId);
+      await _firestore.runTransaction((tx) async {
+        final snapshot = await tx.get(ref);
+        if (!snapshot.exists || snapshot.data()?['status'] != DeliveryStatus.disponible.name) {
+          throw const DeliveryUnavailableException();
+        }
+        tx.update(ref, {
+          'status': DeliveryStatus.pendiente.name,
+          'driverId': driverId,
+          'acceptedAt': FieldValue.serverTimestamp(),
+        });
       });
 
       AnalyticsService.instance.logDeliveryAccepted(
@@ -267,9 +276,14 @@ class DeliveryProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
       return true;
+    } on DeliveryUnavailableException catch (e) {
+      _isLoading = false;
+      _errorMessage = e.message;
+      notifyListeners();
+      return false;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'Error al aceptar entrega: $e';
+      _errorMessage = 'No se pudo aceptar la entrega. Verifica tu conexión e intenta de nuevo.';
       notifyListeners();
       return false;
     }
@@ -546,4 +560,10 @@ class DeliveryProvider extends ChangeNotifier {
     _pendingDeliveriesSubscription?.cancel();
     super.dispose();
   }
+}
+
+/// La entrega ya no está disponible (otro conductor la aceptó o se reasignó).
+class DeliveryUnavailableException implements Exception {
+  const DeliveryUnavailableException();
+  String get message => 'Esta entrega ya no está disponible: otro conductor la aceptó.';
 }
