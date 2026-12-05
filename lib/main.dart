@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
+import 'config/app_env.dart';
 import 'config/routes.dart';
 import 'config/app_theme.dart';
 import 'data/delivery_repository.dart';
@@ -71,7 +72,7 @@ Future<void> _initializeFirebaseFast() async {
 Future<void> _initializeFirestore() async {
   try {
     await FirestoreClient.init();
-    debugPrint('✅ Firestore listo (databaseId=default)');
+    debugPrint('✅ Firestore listo (entorno=${AppEnv.flavor}, base=${AppEnv.firestoreDatabaseId})');
   } catch (e) {
     debugPrint('⚠️ Firestore init error: $e');
   }

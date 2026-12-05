@@ -37,6 +37,8 @@ fi
 
 echo "▶ Compilando Quick Message $VERSION (ofuscado, un APK por ABI)…"
 flutter build apk --release \
+  --flavor prod \
+  --dart-define-from-file=config/prod.json \
   --split-per-abi \
   --target-platform android-arm,android-arm64 \
   --obfuscate \
@@ -46,7 +48,7 @@ APKSIGNER=$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/ 2>/dev/nul
 [ -x "$APKSIGNER" ] || falla "No encontré apksigner en el Android SDK."
 
 for ABI in arm64-v8a armeabi-v7a; do
-  ORIGEN="$SALIDA/app-$ABI-release.apk"
+  ORIGEN="$SALIDA/app-$ABI-prod-release.apk"
   DESTINO="$SALIDA/QuickMessage-v$NOMBRE_VERSION-$ABI.apk"
   [ -f "$ORIGEN" ] || falla "No se generó $ORIGEN"
 

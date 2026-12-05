@@ -9,14 +9,14 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     
     <application
-        android:label="Quick Message D2D"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         
         <!-- Google Maps API Key -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="AIzaSyA8oDSIfBgEula-2uF8A4py9cHkGdeR9tA"/>
+            android:value="${mapsApiKey}"/>
         
         <!-- Servicios de Firebase habilitados en release.
              En debug se desactivan via src/debug/AndroidManifest.xml -->

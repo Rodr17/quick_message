@@ -1,0 +1,4 @@
+{
+  "FLAVOR": "prod",
+  "FIRESTORE_DATABASE_ID": "default"
+}

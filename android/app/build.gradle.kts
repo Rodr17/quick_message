@@ -1,5 +1,6 @@
 import java.util.Properties
 import java.io.FileInputStream
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
@@ -81,6 +82,25 @@ android {
         }
     }
 
+    // Entornos: prod (quick-message-dc139, mismo paquete que ya tienen los
+    // conductores) y dev (app-d2d-qm, se instala junto a prod). Cada uno trae
+    // su google-services.json en src/<flavor>/; la clave de Maps se lee de ahí.
+    flavorDimensions += "entorno"
+    productFlavors {
+        create("prod") {
+            dimension = "entorno"
+            manifestPlaceholders["appLabel"] = "Quick Message D2D"
+            manifestPlaceholders["mapsApiKey"] = firebaseAndroidApiKey("prod")
+        }
+        create("dev") {
+            dimension = "entorno"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders["appLabel"] = "QM D2D (dev)"
+            manifestPlaceholders["mapsApiKey"] = firebaseAndroidApiKey("dev")
+        }
+    }
+
     buildTypes {
         release {
             // Si key.properties existe, firma con la keystore real.
@@ -120,4 +140,20 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
     }
+}
+
+/**
+ * Clave Android de Firebase del flavor (src/<flavor>/google-services.json).
+ * Es la misma que usa Maps SDK / Navigation SDK; así no queda escrita en el
+ * AndroidManifest ni en el código.
+ */
+fun firebaseAndroidApiKey(flavor: String): String {
+    val archivo = file("src/$flavor/google-services.json")
+    if (!archivo.exists()) return ""
+    @Suppress("UNCHECKED_CAST")
+    val json = JsonSlurper().parse(archivo) as Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val cliente = (json["client"] as List<Map<String, Any>>).first()
+    @Suppress("UNCHECKED_CAST")
+    return ((cliente["api_key"] as List<Map<String, Any>>).first()["current_key"] as String)
 }
