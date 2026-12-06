@@ -12,7 +12,6 @@ import '../../providers/auth_provider.dart';
 import '../../models/delivery.dart';
 import '../../models/driver_route.dart';
 import '../../services/analytics_service.dart';
-import '../../services/tracking_service.dart';
 import '../../services/external_navigation.dart';
 import '../../widgets/common/gradient_button.dart';
 import '../delivery/delivery_details_screen.dart';
@@ -46,9 +45,12 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
   bool _navigatorCleaned = false;
   bool _isTransitioning = false;
 
+  late final DeliveryProvider _deliveryProvider;
+
   @override
   void initState() {
     super.initState();
+    _deliveryProvider = context.read<DeliveryProvider>();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeRoute();
     });
@@ -107,8 +109,11 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       // 6. Iniciar guía de giro a giro
       await GoogleMapsNavigator.startGuidance();
 
-      // 7. Iniciar tracking en Firebase
-      await deliveryProvider.startRoute(widget.routeId, driverId, deliveryIds: route.deliveryIds);
+      // 7. Conectar: recorrido `active` (startedAt solo la primera vez),
+      //    entregas a `enRuta`, ubicación y señal de vida.
+      if (!await deliveryProvider.connectRoute(route, driverId)) {
+        throw _NavigationFailure(_FailureKind.desconocido, deliveryProvider.errorMessage ?? 'connectRoute');
+      }
       AnalyticsService.instance.logDeliveryStarted(
         deliveryId: widget.routeId,
         deliveryType: pendingDeliveries.isNotEmpty ? pendingDeliveries.first.deliveryType.name : 'unknown',
@@ -178,11 +183,11 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     // (no en la última posición GPS antes de llegar, que puede tener 30-50m
     // de error).
     final delivery = _currentDelivery!;
-    TrackingService().markArrival(
-      driverId: context.read<AuthProvider>().firebaseUser!.uid,
-      deliveryId: delivery.id,
-      deliveryLat: delivery.latitude,
-      deliveryLng: delivery.longitude,
+    _deliveryProvider.markArrival(
+      context.read<AuthProvider>().firebaseUser!.uid,
+      delivery.id,
+      lat: delivery.latitude,
+      lng: delivery.longitude,
     );
   }
 
@@ -297,7 +302,7 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       // Persistir el avance de la ruta y regresar el seguimiento a "en ruta"
       // (no se espera: un fallo de red no debe bloquear al conductor).
       deliveryProvider.saveRouteProgress(widget.routeId, currentIndex + 1);
-      TrackingService().markDeparture(driverId: driverId, deliveryId: currentId);
+      deliveryProvider.markDeparture(driverId, currentId);
 
       final remainingDeliveries = updatedDeliveries.where((d) => d.status != DeliveryStatus.entregada).toList();
 
@@ -355,15 +360,9 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     await _distanceSub?.cancel();
     _distanceSub = null;
 
-    await deliveryProvider.completeRoute(widget.routeId);
-
-    // Marcar `status='completed'` y limpiar el doc `driver_tracking/{driverId}`
-    // para que el panel web deje de mostrar al conductor en vivo.
-    final trackingService = TrackingService();
-    await trackingService.setRouteCompleted(driverId: driverId, routeId: widget.routeId);
-    await trackingService.clearTracking(driverId);
-
-    await deliveryProvider.stopRouteTracking();
+    // `completed` + ubicación y señal detenidas y borradas (misma instancia
+    // de seguimiento que las inició).
+    await deliveryProvider.finishRoute(widget.routeId, driverId);
     if (!_navigatorCleaned) {
       _navigatorCleaned = true;
       await GoogleMapsNavigator.stopGuidance();
@@ -410,6 +409,46 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
     final completedCount = _activeRoute!.deliveries.where((d) => d.status == DeliveryStatus.entregada).length;
     final totalCount = _activeRoute!.deliveries.length;
 
+    // Atrás no sale directo: pregunta "¿Deseas desconectarte?".
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmDisconnect();
+      },
+      child: _buildNavigationView(completedCount, totalCount),
+    );
+  }
+
+  /// Confirma y desconecta: el recorrido queda en pausa y se puede continuar
+  /// después desde el mapa sin recalcular el plan.
+  Future<void> _confirmDisconnect() async {
+    final disconnect = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Deseas desconectarte?'),
+        content: const Text(
+          'Tu recorrido quedará en pausa y dejarás de compartir tu ubicación. '
+          'Podrás continuarlo después desde el mapa.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Seguir navegando')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Desconectarme')),
+        ],
+      ),
+    );
+    if (disconnect != true || !mounted) return;
+    await _distanceSub?.cancel();
+    _distanceSub = null;
+    await _deliveryProvider.disconnectRoute(PauseReason.conductor);
+    if (!_navigatorCleaned) {
+      _navigatorCleaned = true;
+      await GoogleMapsNavigator.stopGuidance();
+      await GoogleMapsNavigator.cleanup();
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _buildNavigationView(int completedCount, int totalCount) {
     return Scaffold(
       body: SafeArea(
         child: Stack(
@@ -638,6 +677,17 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
                 '$completedCount/$totalCount entregas',
                 style: AppTextStyles.bodySmall.copyWith(color: AppColors.primaryGreen, fontWeight: FontWeight.bold),
               ),
+              SizedBox(width: 4.w),
+              TextButton.icon(
+                onPressed: _confirmDisconnect,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                  padding: EdgeInsets.symmetric(horizontal: 8.w),
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: Icon(Icons.power_settings_new, size: 18.r),
+                label: const Text('Desconectarme'),
+              ),
             ],
           ),
 
@@ -742,39 +792,16 @@ class _ActiveTrackingScreenState extends State<ActiveTrackingScreen> {
       GoogleMapsNavigator.stopGuidance();
       GoogleMapsNavigator.cleanup();
     }
-    // Limpiar el documento de tracking de Firestore al salir de la pantalla
-    // (por pop, back, kill, etc.) para que el panel web deje de mostrar
-    // al conductor como "en vivo".
-    // Es idempotente: si ya se llamó a setRouteCompleted() o clearTracking()
-    // no causa error en Firestore.
-    _limpiarTrackingAlSalir();
+    // Salir de la navegación sin completar = desconectarse: el recorrido queda
+    // `paused` y sus entregas en `pendiente`. Idempotente (si ya se completó o
+    // se desconectó con el diálogo, no hace nada). Si el sistema mata la app,
+    // dispose() no corre y el servidor lo pausa al perder la señal de vida.
+    _deliveryProvider.disconnectRoute(PauseReason.conductor);
     super.dispose();
   }
 
-  /// Borra el doc `driver_tracking/{driverId}` de Firestore como red de
-  /// seguridad al descartar esta pantalla. Se ejecuta en `dispose()` para
-  /// cubrir los tres caminos:
-  ///   1. Usuario termina la ruta con `_completeRoute()` → ya marcó
-  ///      `status='completed'`, aquí lo borramos definitivamente.
-  ///   2. Usuario hace pop/back antes de completar → el doc queda con
-  ///      location + routeId sin status, aquí lo borramos.
-  ///   3. La app se cierra por OS (kill, low memory) → dispose() no se
-  ///      llama en ese caso; el panel web lo cubre con el filtro de
-  ///      tracking obsoleto (>5 min sin actualización).
-  Future<void> _limpiarTrackingAlSalir() async {
-    try {
-      final authProvider = context.read<AuthProvider>();
-      final driverId = authProvider.firebaseUser?.uid;
-      if (driverId == null || driverId.isEmpty) return;
-
-      final trackingService = TrackingService();
-      await trackingService.clearTracking(driverId);
-    } catch (e) {
-      // En dispose() no podemos mostrar UI; el fallo queda en logs.
-      debugPrint('No se pudo limpiar driver_tracking al salir: $e');
-    }
-  }
 }
+
 
 enum _FailureKind { sinConexion, sinUbicacion, direccionInvalida, servicioNoDisponible, terminos, desconocido }
 

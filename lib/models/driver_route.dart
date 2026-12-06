@@ -2,10 +2,38 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firestore_parsing.dart';
 import 'delivery.dart';
 
+/// Estado del recorrido (`driver_routes.status`).
+///
+/// El botón "Iniciar navegación" es el de conectarse: `active` significa que
+/// el conductor está navegando AHORA. Salir de la navegación, cerrar sesión o
+/// perder la señal lo deja en `paused`, con sus entregas de vuelta a
+/// `pendiente`; "Continuar recorrido" lo reactiva sin recalcular el plan.
 enum RouteStatus {
-  planned, // Ruta generada pero no iniciada
-  active, // Ruta en progreso
-  completed, // Ruta completada
+  planned, // plan calculado, aún no iniciado
+  active, // conectado: navegando y enviando ubicación
+  paused, // desconectado: se puede continuar sin recalcular
+  completed, // todas las paradas visitadas
+  reemplazada, // lo sustituyó un plan nuevo (lo marca el servidor)
+  unknown; // valor no reconocido: nunca se trata como vigente
+
+  /// Un plan que el conductor puede iniciar o continuar.
+  bool get isOpen => this == planned || this == active || this == paused;
+
+  static RouteStatus parse(Object? value) =>
+      RouteStatus.values.firstWhere((s) => s != unknown && s.name == value, orElse: () => RouteStatus.unknown);
+}
+
+/// Motivo por el que un recorrido quedó en pausa (`pauseReason`).
+enum PauseReason {
+  conductor, // el conductor eligió desconectarse
+  cierreSesion, // cerró sesión con el recorrido activo
+  sinSenal; // el servidor dejó de recibir la señal de vida
+
+  String get value => switch (this) {
+    conductor => 'conductor',
+    cierreSesion => 'cierre_sesion',
+    sinSenal => 'sin_senal',
+  };
 }
 
 /// Parada de un plan calculado en el servidor (versión 2).
@@ -43,7 +71,10 @@ class DriverRoute {
   final List<Delivery> deliveries; // Entregas ordenadas
   final RouteStatus status;
   final DateTime createdAt;
-  final DateTime? startedAt;
+  final DateTime? startedAt; // primera vez que se conectó (no cambia al continuar)
+  final DateTime? pausedAt;
+  final String? pauseReason;
+  final DateTime? resumedAt;
   final DateTime? completedAt;
   final double totalDistance; // En metros
   final double estimatedTime; // En minutos
@@ -62,6 +93,9 @@ class DriverRoute {
     required this.status,
     required this.createdAt,
     this.startedAt,
+    this.pausedAt,
+    this.pauseReason,
+    this.resumedAt,
     this.completedAt,
     required this.totalDistance,
     required this.estimatedTime,
@@ -84,9 +118,12 @@ class DriverRoute {
       driverId: fsString(data['driverId']),
       deliveryIds: List<String>.from(data['deliveryIds'] ?? []),
       deliveries: [], // Se cargarán por separado
-      status: RouteStatus.values.firstWhere((e) => e.name == data['status'], orElse: () => RouteStatus.planned),
+      status: RouteStatus.parse(data['status']),
       createdAt: fsDate(data['createdAt']) ?? DateTime.now(),
       startedAt: fsDate(data['startedAt']),
+      pausedAt: fsDate(data['pausedAt']),
+      pauseReason: fsStringOrNull(data['pauseReason']),
+      resumedAt: fsDate(data['resumedAt']),
       completedAt: fsDate(data['completedAt']),
       totalDistance: fsDouble(data['totalDistance']),
       estimatedTime: fsDouble(data['estimatedTime']),
@@ -139,6 +176,9 @@ class DriverRoute {
       status: status ?? this.status,
       createdAt: createdAt ?? this.createdAt,
       startedAt: startedAt ?? this.startedAt,
+      pausedAt: pausedAt,
+      pauseReason: pauseReason,
+      resumedAt: resumedAt,
       completedAt: completedAt ?? this.completedAt,
       totalDistance: totalDistance ?? this.totalDistance,
       estimatedTime: estimatedTime ?? this.estimatedTime,

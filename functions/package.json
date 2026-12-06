@@ -8,7 +8,8 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test": "node --test planificacion.test.js"
+    "test": "node --test planificacion.test.js recorridos.test.js",
+    "test:emulador": "FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 node --test vigilarRecorridos.emulador.test.js"
   },
   "engines": {
     "node": "24"

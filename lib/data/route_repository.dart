@@ -13,10 +13,10 @@ class RouteRepository {
 
   CollectionReference<Map<String, dynamic>> get _routes => _db.collection('driver_routes');
 
-  /// Plan vigente (planned/active, versión del servidor) más reciente, o null.
+  /// Plan vigente (planned/active/paused, versión del servidor) más reciente, o null.
   Stream<DriverRoute?> watchCurrentPlan(String driverId) => _routes
       .where('driverId', isEqualTo: driverId)
-      .where('status', whereIn: [RouteStatus.planned.name, RouteStatus.active.name])
+      .where('status', whereIn: [RouteStatus.planned.name, RouteStatus.active.name, RouteStatus.paused.name])
       .snapshots()
       .map((snapshot) {
         final plans = snapshot.docs.map(DriverRoute.fromFirestore).where((r) => r.isServerPlan).toList()
@@ -29,13 +29,31 @@ class RouteRepository {
     return doc.exists ? DriverRoute.fromFirestore(doc) : null;
   }
 
-  /// Marca la ruta activa y pasa sus entregas `pendiente` a `enRuta`, en una
-  /// sola escritura agrupada.
-  Future<void> start({required String routeId, required Iterable<String> pendingDeliveryIds}) async {
+  /// Evento de la bitácora `events` del recorrido. Firestore no admite la
+  /// hora del servidor dentro de arreglos: se usa la del teléfono, y las horas
+  /// oficiales quedan en `startedAt`/`pausedAt`/`resumedAt`.
+  static Map<String, Object?> _event(String type, {String? reason}) => {
+    'tipo': type,
+    'en': Timestamp.now(),
+    'motivo': ?reason,
+    'origen': 'app',
+  };
+
+  /// Conecta el recorrido (botón "Iniciar navegación" / "Continuar recorrido"):
+  /// `active`, `startedAt` solo la primera vez (si no, `resumedAt`) y las
+  /// entregas restantes de `pendiente` a `enRuta`, en un solo lote.
+  Future<void> activate({
+    required String routeId,
+    required bool firstStart,
+    required Iterable<String> pendingDeliveryIds,
+  }) async {
     final batch = _db.batch()
       ..update(_routes.doc(routeId), {
         'status': RouteStatus.active.name,
-        'startedAt': FieldValue.serverTimestamp(),
+        if (firstStart) 'startedAt': FieldValue.serverTimestamp() else 'resumedAt': FieldValue.serverTimestamp(),
+        'lastActivityAt': FieldValue.serverTimestamp(),
+        'pauseReason': FieldValue.delete(),
+        'events': FieldValue.arrayUnion([_event(firstStart ? 'iniciado' : 'reanudado')]),
       });
     for (final id in pendingDeliveryIds) {
       batch.update(_db.collection('deliveries').doc(id), {'status': DeliveryStatus.enRuta.name});
@@ -43,12 +61,38 @@ class RouteRepository {
     await batch.commit();
   }
 
+  /// Desconecta el recorrido: `paused` con motivo y las entregas que seguían
+  /// `enRuta` regresan a `pendiente` (conservan `routeId`/`routeOrder` para
+  /// continuar sin recalcular), en un solo lote.
+  Future<void> pause({
+    required String routeId,
+    required PauseReason reason,
+    required Iterable<String> enRouteDeliveryIds,
+  }) async {
+    final batch = _db.batch()
+      ..update(_routes.doc(routeId), {
+        'status': RouteStatus.paused.name,
+        'pausedAt': FieldValue.serverTimestamp(),
+        'pauseReason': reason.value,
+        'lastActivityAt': FieldValue.serverTimestamp(),
+        'events': FieldValue.arrayUnion([_event('pausado', reason: reason.value)]),
+      });
+    for (final id in enRouteDeliveryIds) {
+      batch.update(_db.collection('deliveries').doc(id), {'status': DeliveryStatus.pendiente.name});
+    }
+    await batch.commit();
+  }
+
   /// Índice de la siguiente parada (lo lee el panel en "Rutas en vivo").
-  Future<void> saveProgress(String routeId, int currentDeliveryIndex) =>
-      _routes.doc(routeId).update({'currentDeliveryIndex': currentDeliveryIndex});
+  Future<void> saveProgress(String routeId, int currentDeliveryIndex) => _routes.doc(routeId).update({
+    'currentDeliveryIndex': currentDeliveryIndex,
+    'lastActivityAt': FieldValue.serverTimestamp(),
+  });
 
   Future<void> complete(String routeId) => _routes.doc(routeId).update({
     'status': RouteStatus.completed.name,
     'completedAt': FieldValue.serverTimestamp(),
+    'lastActivityAt': FieldValue.serverTimestamp(),
+    'events': FieldValue.arrayUnion([_event('completado')]),
   });
 }

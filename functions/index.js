@@ -398,9 +398,10 @@ const CONFIG_OPERACION_DEFECTO = {
   maxParadasPorRuta: 40, // paradas por jornada (decisión del proyecto, 01/12/2026)
   minutosPorVisita: 10, // tiempo estimado en cada domicilio, para las horas de llegada
   horasLiberacionPendiente: 0, // 0 = no liberar; ver liberarEntregasVencidas
+  minutosSinSenalParaPausar: 10, // ver vigilarRecorridos
 };
 const ESTADOS_PENDIENTES = ["pendiente", "enRuta"];
-const ESTADOS_PLAN_VIGENTE = ["planned", "active"];
+const ESTADOS_PLAN_VIGENTE = ["planned", "active", "paused"]; // paused: se continúa sin recalcular
 const VERSION_PLAN = 2;
 const VELOCIDAD_RESPALDO_KMH = 25; // si la Routes API falla, estimación urbana
 
@@ -721,4 +722,64 @@ exports.cifrarTarjetasEnClaro = onSchedule({ schedule: "every 1 hours", secrets:
     cifradas++;
   }
   if (cifradas) console.log(`Cifradas ${cifradas} tarjetas que estaban en claro`);
+});
+
+// =====================================================
+// 8. Vigilancia de recorridos conectados
+// =====================================================
+//
+// Un recorrido `active` significa que el conductor está navegando AHORA. La
+// app manda una señal de vida a driver_tracking cada 40 s. Si el servidor no
+// la recibe en config/operacion.minutosSinSenalParaPausar minutos (la app se
+// cerró, se quedó sin batería o sin red), el recorrido pasa a `paused`
+// (motivo 'sin_senal'), sus entregas `enRuta` vuelven a `pendiente` y se borra
+// el seguimiento. El conductor lo continúa desde la app sin recalcular el plan.
+// Costo por corrida: 1 consulta + 1 lectura de seguimiento por recorrido activo.
+
+const recorridos = require("./recorridos");
+
+exports.vigilarRecorridos = onSchedule({ schedule: "every 5 minutes", timeZone: "America/Monterrey" }, async () => {
+  const { minutosSinSenalParaPausar: minutos } = await configOperacion();
+  const activos = await db.collection("driver_routes").where("status", "==", "active").get();
+  if (activos.empty) return;
+
+  const conductores = [...new Set(activos.docs.map((d) => d.get("driverId")).filter(Boolean))];
+  const seguimientos = await db.getAll(...conductores.map((id) => db.collection("driver_tracking").doc(id)));
+  const senalPorConductor = new Map(seguimientos.map((d) => [d.id, d.exists ? recorridos.aMs(d.get("timestamp")) ?? recorridos.aMs(d.get("lastUpdated")) : null]));
+
+  let pausados = 0;
+  for (const ruta of activos.docs) {
+    const conductor = ruta.get("driverId");
+    const debePausar = recorridos.debePausarPorSenal({
+      ahoraMs: Date.now(),
+      ultimaSenalMs: senalPorConductor.get(conductor) ?? null,
+      conectadoDesdeMs: Math.max(recorridos.aMs(ruta.get("startedAt")) ?? 0, recorridos.aMs(ruta.get("resumedAt")) ?? 0) || null,
+      minutosSinSenal: Number(minutos) || 10,
+    });
+    if (!debePausar) continue;
+
+    // Transacción: solo pausa si sigue activo (idempotente si otra corrida o
+    // la app ya lo cambiaron) y regresa sus entregas enRuta a pendiente.
+    const pausado = await db.runTransaction(async (tx) => {
+      const actual = await tx.get(ruta.ref);
+      if (actual.get("status") !== "active") return false;
+      const enRuta = await tx.get(db.collection("deliveries")
+        .where("routeId", "==", ruta.id)
+        .where("status", "==", "enRuta"));
+      tx.update(ruta.ref, {
+        status: "paused",
+        pausedAt: FieldValue.serverTimestamp(),
+        pauseReason: "sin_senal",
+        lastActivityAt: FieldValue.serverTimestamp(),
+        events: FieldValue.arrayUnion({ tipo: "pausado", en: Timestamp.now(), motivo: "sin_senal", origen: "servidor" }),
+      });
+      enRuta.docs
+        .filter((d) => d.get("driverId") === conductor)
+        .forEach((d) => tx.update(d.ref, { status: "pendiente" }));
+      tx.delete(db.collection("driver_tracking").doc(conductor));
+      return true;
+    });
+    if (pausado) pausados++;
+  }
+  if (pausados) console.log(`Pausados ${pausados} recorridos sin señal por más de ${minutos} min`);
 });

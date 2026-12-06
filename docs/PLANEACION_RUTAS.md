@@ -34,6 +34,30 @@ Con 100 entregas, el diseño anterior hacía que la app:
 4. La app dibuja el mapa con el trazo guardado (**0 llamadas a Google**) y navega
    **una parada a la vez**. Al registrar cada entrega carga la siguiente.
 
+## Conexión del recorrido (desde 1.0.6)
+
+El botón "Iniciar navegación" es el de conectarse; no hay un interruptor de turno
+aparte. La app es responsable de que el estado diga la verdad; el panel solo lo lee.
+
+| Transición | Quién | `driver_routes` | Entregas restantes | `driver_tracking` |
+|---|---|---|---|---|
+| Iniciar | App | `active`, `startedAt` (solo la 1.ª vez) | `pendiente → enRuta` | Ubicación + señal cada 40 s |
+| Desconectarse (botón o atrás con confirmación) | App | `paused`, `pausedAt`, `pauseReason: conductor` | `enRuta → pendiente` (conservan `routeId`/`routeOrder`) | Se detiene y se borra |
+| Cerrar sesión con el recorrido activo | App | `paused`, `pauseReason: cierre_sesion` | `enRuta → pendiente` | Se borra |
+| Continuar recorrido | App | `active`, `resumedAt` (sin recalcular) | `pendiente → enRuta` | Se reanuda |
+| Sin señal > 10 min | `vigilarRecorridos` | `paused`, `pauseReason: sin_senal` | `enRuta → pendiente` | Se borra |
+| Última parada | App | `completed`, `completedAt` | Todas `entregada` | Se borra |
+
+- Cada transición agrega `{tipo, en, motivo, origen}` al arreglo `events` del
+  recorrido (`iniciado`, `pausado`, `reanudado`, `completado`) y actualiza
+  `lastActivityAt`. La hora de cada evento es la del teléfono o la función (Firestore
+  no admite la hora del servidor dentro de arreglos); las oficiales son
+  `startedAt`/`pausedAt`/`resumedAt`/`completedAt`.
+- `enRuta` significa siempre "en un recorrido `active` ahora".
+- Si el servidor pausa por falta de señal pero el teléfono seguía navegando (zona sin
+  cobertura), la app lo reconecta sola al recibir el cambio.
+- Aún no hay regla de abandono: el cliente no la ha definido.
+
 ## Configuración
 
 Documento `config/operacion` en Firestore (base `default`). La función lo cachea
@@ -43,6 +67,7 @@ Documento `config/operacion` en Firestore (base `default`). La función lo cache
 |---|---|---|
 | `maxParadasPorRuta` | 40 | Paradas por plan (jornada). El resto queda para el siguiente plan |
 | `minutosPorVisita` | 10 | Tiempo en cada domicilio, para las horas estimadas de llegada |
+| `minutosSinSenalParaPausar` | 10 (por defecto en el código) | Minutos sin señal de vida tras los que `vigilarRecorridos` pausa un recorrido `active` |
 
 Con 40 paradas en Valle de Lincoln el plan dio 9.6 h (400 min de visitas más el
 manejo), es decir, una jornada completa.

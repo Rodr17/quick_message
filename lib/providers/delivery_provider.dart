@@ -336,6 +336,9 @@ class DeliveryProvider extends ChangeNotifier {
   /// Limpia el estado del conductor al cerrar sesión: cancela listeners y
   /// borra listas para que el siguiente usuario no vea datos del anterior.
   Future<void> resetForSignOut() async {
+    // Cerrar sesión con el recorrido conectado lo deja en pausa (con sesión,
+    // antes de que las reglas dejen de permitir escribir).
+    await disconnectRoute(PauseReason.cierreSesion);
     await _cancelAllSubscriptions();
     await _pendingDeliveriesSubscription?.cancel();
     _pendingDeliveriesSubscription = null;
@@ -364,6 +367,7 @@ class DeliveryProvider extends ChangeNotifier {
   void listenToCurrentPlan(String driverId) {
     _listen('plan:$driverId', () => _routes.watchCurrentPlan(driverId), (DriverRoute? plan) {
       _currentPlan = plan;
+      _reconnectIfPausedBySignalLoss(plan);
       notifyListeners();
     }, 'Error al cargar el plan de ruta');
   }
@@ -408,35 +412,107 @@ class DeliveryProvider extends ChangeNotifier {
     }
   }
 
-  // Iniciar ruta activa con tracking
-  Future<bool> startRoute(String routeId, String driverId, {required List<String> deliveryIds}) async {
+  // ============ CONEXIÓN DEL RECORRIDO ============
+  //
+  // "Iniciar navegación" = conectarse. Mientras está conectado, el recorrido
+  // está `active` y se envía ubicación + señal de vida. Salir (con
+  // confirmación), cerrar sesión o perder la señal lo deja `paused` y sus
+  // entregas vuelven a `pendiente`.
+
+  String? _connectedRouteId; // recorrido conectado en este teléfono
+  String? _connectedDriverId;
+  String? get connectedRouteId => _connectedRouteId;
+
+  /// Conecta el recorrido: lo activa (startedAt solo la primera vez), pasa sus
+  /// entregas pendientes a `enRuta` y empieza la ubicación + señal de vida.
+  Future<bool> connectRoute(DriverRoute route, String driverId) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      // Ruta activa y entregas "en ruta" en una sola escritura agrupada.
-      final pendingIds = _pendingDeliveries
-          .where((d) => d.status == DeliveryStatus.pendiente)
-          .map((d) => d.id)
-          .toSet();
-      await _routes.start(routeId: routeId, pendingDeliveryIds: deliveryIds.where(pendingIds.contains));
+      final planIds = route.deliveryIds.toSet();
+      // Todas las no entregadas del plan (pendiente o enRuta): si la lista
+      // local aún no refleja que el servidor las regresó a pendiente, se
+      // escriben igual y no quedan desfasadas.
+      final toEnRoute = _pendingDeliveries
+          .where((d) => d.status != DeliveryStatus.entregada && planIds.contains(d.id))
+          .map((d) => d.id);
+      await _routes.activate(routeId: route.routeId, firstStart: route.startedAt == null, pendingDeliveryIds: toEnRoute);
 
-      // Iniciar tracking en tiempo real con estado "en ruta" desde el inicio.
-      await _trackingService.setRouteActive(driverId: driverId, routeId: routeId);
-      await _trackingService.startTracking(driverId: driverId, routeId: routeId);
+      await _trackingService.setRouteActive(driverId: driverId, routeId: route.routeId);
+      await _trackingService.startTracking(driverId: driverId, routeId: route.routeId);
+      _connectedRouteId = route.routeId;
+      _connectedDriverId = driverId;
 
-      AnalyticsService.instance.logRouteStarted(deliveryId: routeId);
-
-      _isLoading = false;
-      notifyListeners();
+      AnalyticsService.instance.logRouteStarted(deliveryId: route.routeId);
       return true;
     } catch (e) {
-      _isLoading = false;
       _errorMessage = 'Error al iniciar ruta: $e';
-      notifyListeners();
       return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
+  }
+
+  /// Desconecta el recorrido conectado (si hay): `paused` con motivo, entregas
+  /// `enRuta` de vuelta a `pendiente`, y se detienen y borran la ubicación y
+  /// la señal de vida. Idempotente.
+  Future<void> disconnectRoute(PauseReason reason) async {
+    final routeId = _connectedRouteId;
+    final driverId = _connectedDriverId;
+    _connectedRouteId = null;
+    _connectedDriverId = null;
+    if (routeId == null || driverId == null) return;
+
+    try {
+      await _trackingService.clearTracking(driverId);
+      final enRoute = _pendingDeliveries
+          .where((d) => d.status == DeliveryStatus.enRuta && d.routeId == routeId)
+          .map((d) => d.id);
+      await _routes.pause(routeId: routeId, reason: reason, enRouteDeliveryIds: enRoute);
+    } catch (e) {
+      // Si falla la red, el servidor lo pausa al dejar de recibir la señal.
+      debugPrint('No se pudo pausar el recorrido $routeId: $e');
+    }
+    _activeRoute = null;
+    notifyListeners();
+  }
+
+  bool _reconnecting = false;
+
+  /// El servidor pausa el recorrido si deja de recibir la señal de vida (p. ej.
+  /// una zona sin cobertura). Si este teléfono sigue conectado a ese recorrido,
+  /// en cuanto vuelve a recibir el cambio, lo reactiva solo: el conductor
+  /// nunca dejó de navegar.
+  Future<void> _reconnectIfPausedBySignalLoss(DriverRoute? plan) async {
+    final driverId = _connectedDriverId;
+    if (_reconnecting ||
+        plan == null ||
+        driverId == null ||
+        plan.routeId != _connectedRouteId ||
+        plan.status != RouteStatus.paused ||
+        plan.pauseReason != PauseReason.sinSenal.value) {
+      return;
+    }
+    _reconnecting = true;
+    try {
+      await connectRoute(plan, driverId);
+    } finally {
+      _reconnecting = false;
+    }
+  }
+
+  /// Completa el recorrido y desconecta (ubicación y señal se detienen y borran).
+  Future<void> finishRoute(String routeId, String driverId) async {
+    await _routes.complete(routeId);
+    await _trackingService.setRouteCompleted(driverId: driverId, routeId: routeId);
+    await _trackingService.clearTracking(driverId);
+    _connectedRouteId = null;
+    _connectedDriverId = null;
+    _activeRoute = null;
+    notifyListeners();
   }
 
   /// Ruta por ID (la pantalla de navegación no accede a Firestore).
@@ -458,14 +534,6 @@ class DeliveryProvider extends ChangeNotifier {
         .catchError((Object e) => debugPrint('No se pudo guardar el avance de la ruta: $e'));
   }
 
-  Future<void> completeRoute(String routeId) => _routes.complete(routeId);
-
-  // Detener tracking de ruta
-  Future<void> stopRouteTracking() async {
-    await _trackingService.stopTracking();
-    _activeRoute = null;
-    notifyListeners();
-  }
 
   // Stream de ubicación del conductor para el tracking
   Stream<DocumentSnapshot> getDriverLocationStream(String driverId) {

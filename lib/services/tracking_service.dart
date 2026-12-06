@@ -5,13 +5,28 @@ import 'package:geolocator/geolocator.dart';
 import '../utils/firestore_client.dart';
 import 'location_service.dart';
 
-/// Servicio para tracking en tiempo real de conductores (tipo Uber)
+/// Seguimiento en vivo del conductor (`driver_tracking/{driverId}`).
+///
+/// Debe existir UNA sola instancia (la de `DeliveryProvider`): es la dueña de
+/// la suscripción al GPS y de la señal de vida. Si otra instancia borra el
+/// documento, esta lo vuelve a crear al moverse.
 class TrackingService {
-  final FirebaseFirestore _firestore = FirestoreClient.instance;
-  final LocationService _locationService = LocationService();
+  TrackingService({FirebaseFirestore? firestore, LocationService? location})
+    : _firestore = firestore ?? FirestoreClient.instance,
+      _locationService = location ?? LocationService();
+
+  final FirebaseFirestore _firestore;
+  final LocationService _locationService;
 
   StreamSubscription<Position>? _locationSubscription;
   String? _activeRouteId;
+
+  /// Señal de vida: aunque el conductor no se mueva, el documento se refresca
+  /// cada 40 s. El panel lo considera en línea si la señal tiene < 5 min y el
+  /// servidor pausa el recorrido si pasa más de 10 min sin señal.
+  static const Duration heartbeatInterval = Duration(seconds: 40);
+  Timer? _heartbeat;
+  Position? _lastPosition;
 
   /// Mínimo entre escrituras de ubicación. El panel consulta cada 5 s, así que
   /// escribir más seguido solo genera costo en Firestore (a 50 km/h el GPS
@@ -30,6 +45,7 @@ class TrackingService {
     // Escuchar cambios de ubicación
     _locationSubscription = _locationService.getLocationStream().listen(
       (Position position) {
+        _lastPosition = position;
         final ahora = DateTime.now();
         if (_ultimaEscritura != null && ahora.difference(_ultimaEscritura!) < _intervaloMinimoEscritura) {
           return;
@@ -41,6 +57,30 @@ class TrackingService {
         debugPrint('Error en tracking: $error');
       },
     );
+
+    // Señal de vida: primera escritura inmediata y luego cada 40 s.
+    _sendHeartbeat(driverId: driverId, routeId: routeId);
+    _heartbeat = Timer.periodic(heartbeatInterval, (_) => _sendHeartbeat(driverId: driverId, routeId: routeId));
+  }
+
+  /// Refresca la señal con la última posición conocida (o solo la hora si aún
+  /// no hay GPS). No reemplaza al envío por movimiento: lo complementa.
+  Future<void> _sendHeartbeat({required String driverId, required String routeId}) async {
+    final position = _lastPosition;
+    if (position != null) {
+      _ultimaEscritura = DateTime.now();
+      return _updateDriverLocation(driverId: driverId, routeId: routeId, position: position);
+    }
+    try {
+      await _firestore.collection('driver_tracking').doc(driverId).set({
+        'driverId': driverId,
+        'routeId': routeId,
+        'timestamp': FieldValue.serverTimestamp(),
+        'lastUpdated': DateTime.now().toUtc().toIso8601String(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Error enviando señal de vida: $e');
+    }
   }
 
   /// Actualiza la ubicación del conductor en Firestore
@@ -68,6 +108,9 @@ class TrackingService {
 
   /// Detiene el tracking en tiempo real
   Future<void> stopTracking() async {
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _lastPosition = null;
     await _locationSubscription?.cancel();
     _locationSubscription = null;
     _ultimaEscritura = null;

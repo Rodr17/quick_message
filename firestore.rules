@@ -64,6 +64,12 @@ service cloud.firestore {
           && request.resource.data.status == 'enRuta'
           && changedKeys().hasOnly(['status']))
         ||
+        // 2b. Desconectarse (pausa): enRuta → pendiente, solo el estado
+        (resource.data.driverId == request.auth.uid
+          && resource.data.status == 'enRuta'
+          && request.resource.data.status == 'pendiente'
+          && changedKeys().hasOnly(['status']))
+        ||
         // 3. Completar: enRuta → entregada
         (resource.data.driverId == request.auth.uid
           && resource.data.status == 'enRuta'
@@ -98,12 +104,19 @@ service cloud.firestore {
     }
 
     // ===== RUTAS DEL CONDUCTOR =====
+    // Estados que la app puede escribir; 'reemplazada' solo la pone el servidor.
+    function routeStatusFromApp() {
+      return request.resource.data.status in ['planned', 'active', 'paused', 'completed'];
+    }
+
     match /driver_routes/{routeId} {
       allow read: if isSignedIn() && resource.data.driverId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.driverId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.driverId == request.auth.uid
+        && routeStatusFromApp();
       allow update: if isSignedIn()
         && resource.data.driverId == request.auth.uid
-        && request.resource.data.driverId == request.auth.uid;
+        && request.resource.data.driverId == request.auth.uid
+        && routeStatusFromApp();
       allow delete: if false;
     }
 

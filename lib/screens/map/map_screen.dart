@@ -491,7 +491,11 @@ class _MapScreenState extends State<MapScreen> {
                       width: 300.w,
                       height: 47.h,
                       child: GradientButton(
-                        text: 'Iniciar navegación',
+                        // Un recorrido ya iniciado (en pausa, o activo porque la app
+                        // se cerró) se continúa sin recalcular el plan.
+                        text: plan != null && plan.startedAt != null && plan.status != RouteStatus.planned
+                            ? 'Continuar recorrido (${plan.currentDeliveryIndex}/${plan.deliveryIds.length})'
+                            : 'Iniciar navegación',
                         onPressed: _isLoadingRoute ? null : _startNavigation,
                         isLoading: _isLoadingRoute,
                       ),

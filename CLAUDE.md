@@ -38,7 +38,8 @@ flutter run -d <id> --flavor dev  --dart-define-from-file=config/dev.json    # c
 scripts/build_release.sh                # APK release por ABI, ofuscado, verifica firma y sube símbolos a Crashlytics
 SUBIR_SIMBOLOS=0 scripts/build_release.sh   # igual, sin subir símbolos (pruebas)
 
-cd functions && npm test                # pruebas de la planeación de rutas (node --test)
+cd functions && npm test                # planeación y vigilancia de recorridos (node --test)
+cd functions && npm run test:emulador   # vigilarRecorridos contra el emulador de Firestore (en 127.0.0.1:8089)
 node --test --test-name-pattern="huella" functions/planificacion.test.js   # una sola prueba
 
 firebase deploy --only functions:planificarRuta --project prod
@@ -67,7 +68,14 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 3. El mapa dibuja `trazos` del plan (0 llamadas a Google). `ActiveTrackingScreen` navega **una parada a la vez** con `setDestinations` (el Navigation SDK admite máx. 25 por llamada). Al terminar cada entrega se persiste `currentDeliveryIndex` y se carga la siguiente.
 - El panel lee `driver_routes` (`deliveryIds`, `status == 'active'`, `currentDeliveryIndex`) y `routeOrder`: no renombrar esos campos.
 
-**Seguimiento en vivo:** `TrackingService` escribe `driver_tracking/{uid}` como máximo cada 5 s (`status` `en_route`/`arrived`, `lastUpdated` en UTC). El panel lo consulta cada 5 s.
+**Conexión del recorrido (desde 1.0.6):** "Iniciar navegación" = conectarse. Estados de `driver_routes.status`: `planned` → `active` (navegando ahora) ⇄ `paused` → `completed`; el servidor también usa `reemplazada`. Detalle en `docs/PLANEACION_RUTAS.md`.
+- Conectar (`DeliveryProvider.connectRoute` → `RouteRepository.activate`): `active`, `startedAt` **solo la primera vez** (después `resumedAt`), entregas no entregadas del plan a `enRuta`, ubicación + señal de vida.
+- Desconectar (botón "Desconectarme" o atrás con "¿Deseas desconectarte?", cerrar sesión, `dispose()`): `paused` con `pauseReason` (`conductor` | `cierre_sesion`), entregas `enRuta` → `pendiente` conservando `routeId`/`routeOrder`, seguimiento detenido y borrado. "Continuar recorrido" en el mapa lo reactiva sin recalcular.
+- Sin señal: la función `vigilarRecorridos` (cada 5 min) pausa con `pauseReason: 'sin_senal'` los `active` sin señal en `config/operacion.minutosSinSenalParaPausar` (10) min. Si el teléfono seguía navegando, el provider lo reconecta solo al recibir el cambio.
+- Bitácora: arreglo `events` `{tipo, en, motivo, origen}` en el propio recorrido (sin lecturas extra).
+- Sin estado de abandono: el cliente aún no define la regla.
+
+**Seguimiento en vivo:** una sola instancia de `TrackingService` (la del provider) escribe `driver_tracking/{uid}`: al moverse (mínimo cada 5 s) y una **señal de vida cada 40 s** aunque no se mueva (`timestamp` del servidor + `lastUpdated` en UTC). Nunca crear otra instancia en pantallas: la suscripción al GPS vive en la del provider. El panel considera en línea una señal de menos de 5 min.
 
 **Recuperar contraseña:** callables `sendPasswordResetCode` → `verifyPasswordResetCode` (devuelve `resetToken`) → `confirmPasswordReset`. Código y token con hash, límites de envíos e intentos; la app nunca lee `password_reset_codes`. Los errores de negocio traen `details.reason`; sin `reason` es error de infraestructura y no debe mostrarse como "correo no registrado". Secretos `EMAIL_USER`/`EMAIL_PASSWORD` en Secret Manager.
 
@@ -92,5 +100,7 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - **App Check:** se activará al publicar en Play Store; mientras tanto la app se distribuye como APK y las Functions registran advertencias de App Check (esperado).
 - **Clave de Maps:** pendiente restringirla a la app (SHA-1 de release y de debug) cuando todos los conductores tengan ≥ 1.0.1.
 - **Reglas cuando todos tengan la versión nueva:** prohibir que la app cree `driver_routes` (≥ 1.0.3) y que escriba `bankCard.cardNumber` en `users` (≥ 1.0.5).
+- **Abandono de recorridos:** sin regla hasta que el cliente la defina; hoy perder la señal solo pausa.
+- **Proyecto `quick-message-dev`:** existe pero sin facturación ni apps; el flavor y el alias `dev` siguen apuntando a `app-d2d-qm`.
 - **Panel web (fase 2):** instrucciones listas para otro chat en `docs/PROMPT_PANEL_WEB.md`.
 - Las preguntas frecuentes de `faqs` son de ejemplo; el usuario cambiará su contenido.
