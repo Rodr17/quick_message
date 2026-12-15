@@ -7,8 +7,8 @@ los APK a Storage y de tu aprobación. Usa las credenciales de gcloud del job
 
     python3 scripts/ci/publicar_version.py \
         --proyecto quick-message-dc139 --base default \
-        --version 1.1.0 --build 9 --novedades novedades.json \
-        --apks build/app/outputs/flutter-apk --ruta app_releases/1.1.0
+        --version 1.2.0 --build 10200 --novedades novedades.json \
+        --apks build/app/outputs/flutter-apk --ruta app_releases/1.2.0
 
     --solo-validar   valida contra lo publicado (versión mayor) sin escribir.
 
@@ -72,7 +72,7 @@ def main():
     p.add_argument("--build", type=int, required=True)
     p.add_argument("--novedades", required=True, help="salida de novedades.py")
     p.add_argument("--apks", help="carpeta con QuickMessage-vX.Y.Z-<abi>.apk")
-    p.add_argument("--ruta", help="carpeta en el bucket, p. ej. app_releases/1.1.0")
+    p.add_argument("--ruta", help="carpeta en el bucket, p. ej. app_releases/1.2.0")
     p.add_argument("--solo-validar", action="store_true")
     a = p.parse_args()
 
@@ -85,7 +85,7 @@ def main():
         if clave(a.version) <= clave(publicada):
             sys.exit(f"❌ {a.version} no es mayor que la publicada ({publicada})")
         if a.build <= build_publicado:
-            sys.exit(f"❌ El build {a.build} debe ser mayor al publicado ({build_publicado}); súbelo en pubspec.yaml")
+            sys.exit(f"❌ El build {a.build} debe ser mayor al publicado ({build_publicado}); revisa scripts/version.sh")
         print(f"✅ {a.version}+{a.build} > publicada {publicada}+{build_publicado}")
     else:
         print("ℹ️  No hay versión publicada todavía")

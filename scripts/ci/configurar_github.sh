@@ -48,13 +48,20 @@ echo "▶ Workload Identity Federation (solo el repo $REPO)"
 gcloud iam workload-identity-pools describe "$POOL" --project "$PROYECTO" --location global >/dev/null 2>&1 \
   || gcloud iam workload-identity-pools create "$POOL" --project "$PROYECTO" --location global \
        --display-name "GitHub Actions"
-gcloud iam workload-identity-pools providers describe "$PROVEEDOR" --project "$PROYECTO" --location global \
-  --workload-identity-pool "$POOL" >/dev/null 2>&1 \
-  || gcloud iam workload-identity-pools providers create-oidc "$PROVEEDOR" --project "$PROYECTO" \
-       --location global --workload-identity-pool "$POOL" \
-       --issuer-uri "https://token.actions.githubusercontent.com" \
-       --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-       --attribute-condition "assertion.repository == '$REPO'"
+# Solo este repo, solo tags vX.Y.Z y solo el job del entorno "produccion" (el
+# que tú apruebas) pueden pedir credenciales; cualquier otro workflow o rama, no.
+CONDICION="assertion.repository == '$REPO' && assertion.ref.startsWith('refs/tags/v') && assertion.environment == 'produccion'"
+if gcloud iam workload-identity-pools providers describe "$PROVEEDOR" --project "$PROYECTO" --location global \
+  --workload-identity-pool "$POOL" >/dev/null 2>&1; then
+  gcloud iam workload-identity-pools providers update-oidc "$PROVEEDOR" --project "$PROYECTO" \
+    --location global --workload-identity-pool "$POOL" --attribute-condition "$CONDICION" >/dev/null
+else
+  gcloud iam workload-identity-pools providers create-oidc "$PROVEEDOR" --project "$PROYECTO" \
+    --location global --workload-identity-pool "$POOL" \
+    --issuer-uri "https://token.actions.githubusercontent.com" \
+    --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+    --attribute-condition "$CONDICION"
+fi
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROYECTO" \
   --role roles/iam.workloadIdentityUser \
   --member "principalSet://iam.googleapis.com/projects/$NUMERO/locations/global/workloadIdentityPools/$POOL/attribute.repository/$REPO" \

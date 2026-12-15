@@ -10,7 +10,7 @@ name: Publicar versión
 
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']   # solo vX.Y.Z (sin +N ni sufijos)
 
 concurrency:
   group: publicar-version
@@ -36,15 +36,13 @@ jobs:
       - name: El tag coincide con pubspec.yaml
         id: version
         run: |
-          COMPLETA=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
-          VERSION=${COMPLETA%%+*}
-          BUILD=${COMPLETA##*+}
-          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::El tag $GITHUB_REF_NAME no coincide con pubspec.yaml ($COMPLETA)"; exit 1
+          # Solo la versión semántica; el build se calcula (scripts/version.sh).
+          scripts/version.sh > version.env
+          . ./version.env
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con pubspec.yaml ($version): debe ser v$version"; exit 1
           fi
-          [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "::error::pubspec.yaml debe traer número de compilación (X.Y.Z+N)"; exit 1; }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          cat version.env >> "$GITHUB_OUTPUT"
 
       - name: Novedades de CHANGELOG.md
         run: python3 scripts/ci/novedades.py "${{ steps.version.outputs.version }}" > novedades.json && cat novedades.json
@@ -181,7 +179,7 @@ jobs:
       - name: Símbolos a Crashlytics
         run: |
           npx -y firebase-tools@latest crashlytics:symbols:upload --app="$APP_ID_CRASHLYTICS" \
-            --project "$PROYECTO" "artefactos/simbolos/$VERSION+$BUILD"
+            --project "$PROYECTO" "artefactos/simbolos/$VERSION"
 
       - name: APK a Firebase Storage
         run: |

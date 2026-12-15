@@ -26,12 +26,14 @@ automáticas" en claude.ai.
 
 ## Publicar una versión
 
-1. Sube `version:` en `pubspec.yaml` (`X.Y.Z+N`; el build `N` siempre mayor).
+1. Sube `version:` en `pubspec.yaml`: solo la versión semántica (`version: 1.2.0`,
+   sin `+N`). El número de compilación de Android lo calcula `scripts/version.sh`
+   (`X*10000 + Y*100 + Z`); nadie lo escribe a mano.
 2. Escribe en `CHANGELOG.md` la sección `## X.Y.Z — AAAA-MM-DD` con 1 a 5
    novedades **reales**, en lenguaje del conductor. Es lo que se ve en "Qué hay
    de nuevo" (el teléfono junta las de todas las versiones que le faltan, máx. 5).
 3. Commit y push a `desarrollo`.
-4. `git tag vX.Y.Z && git push origin vX.Y.Z`
+4. `git tag vX.Y.Z && git push origin vX.Y.Z` (solo `vX.Y.Z`: otros tags no disparan el workflow)
 5. GitHub Actions → "Publicar versión":
    - **validar**: tag = pubspec, CHANGELOG, `flutter analyze`, `flutter test`,
      pruebas de Functions y de reglas (emulador);

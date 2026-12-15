@@ -17,7 +17,7 @@ SUBIR_SIMBOLOS=0 scripts/build_release.sh   # sin subir símbolos (pruebas local
 
 ### Requisitos:
 - `android/key.properties` con la llave de release (`quickmessage.jks`); Git lo ignora.
-- Subir `version:` en `pubspec.yaml` antes de cada entrega (p. ej. `1.0.1+2` → `1.0.2+3`).
+- Subir `version:` en `pubspec.yaml` antes de cada entrega, solo la semántica (p. ej. `1.2.0` → `1.2.1`). El build lo calcula `scripts/version.sh`.
 - Sesión de Firebase CLI con acceso a `quick-message-dc139`.
 
 ### Resultado (`build/app/outputs/flutter-apk/`):

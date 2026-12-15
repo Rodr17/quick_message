@@ -27,17 +27,21 @@ falla() { echo "❌ $*" >&2; exit 1; }
 
 [ -f android/key.properties ] || falla "Falta android/key.properties (ver docs: firma de release)."
 
-VERSION=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
-NOMBRE_VERSION=${VERSION%%+*}
+# Solo la versión semántica de pubspec.yaml; el build sale de ella (scripts/version.sh).
+eval "$(scripts/version.sh)"
+NOMBRE_VERSION=$version
+VERSION=$version
 SIMBOLOS="build/symbols/$VERSION"
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "⚠️  Hay cambios sin commit: el APK no corresponderá a un commit exacto."
 fi
 
-echo "▶ Compilando Quick Message $VERSION (ofuscado, un APK por ABI)…"
+echo "▶ Compilando Quick Message $VERSION (build $build, ofuscado, un APK por ABI)…"
 flutter build apk --release \
   --flavor prod \
+  --build-name="$version" \
+  --build-number="$build" \
   --dart-define-from-file=config/prod.json \
   --split-per-abi \
   --target-platform android-arm,android-arm64 \
