@@ -9,7 +9,8 @@
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
     "test": "node --test planificacion.test.js recorridos.test.js",
-    "test:emulador": "FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 node --test vigilarRecorridos.emulador.test.js"
+    "test:emulador": "FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 node --test vigilarRecorridos.emulador.test.js",
+    "test:reglas": "node --test reglas.emulador.test.js"
   },
   "engines": {
     "node": "24"
@@ -23,8 +24,10 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "eslint": "^8.15.0",
     "eslint-config-google": "^0.14.0",
+    "firebase": "^13.5.1",
     "firebase-functions-test": "^3.4.1"
   },
   "private": true

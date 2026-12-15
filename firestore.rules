@@ -46,40 +46,53 @@ service cloud.firestore {
     }
 
     // ===== ENTREGAS =====
-    // Las entregas las crea el panel (importador). La app solo hace transiciones.
+    // Las entregas las crea el panel (importador). La app solo hace las
+    // transiciones de esta tabla; cualquier otra combinación se rechaza.
+    //
+    //   De           → A           Quién / cuándo                        Campos
+    //   disponible   → pendiente   El conductor la acepta                status, driverId, acceptedAt
+    //   pendiente    → enRuta      Conectarse al recorrido                status
+    //   enRuta       → pendiente   Desconectarse / cerrar sesión          status
+    //   pendiente    → entregada   Registrar la visita SIN recorrido      status, completedAt, completion
+    //   enRuta       → entregada   Registrar la visita EN recorrido       status, completedAt, completion
+    //   (mismo)      → (mismo)     Orden de ruta (apps ≤ 1.0.2)           routeId, routeOrder
+    //
+    // Registrar la visita no depende del recorrido: el conductor puede capturarla
+    // desde "Detalles de entrega" con el recorrido pausado o con entregas que no
+    // entraron al plan (máx. 40 paradas por plan).
+    function isOwnDelivery() {
+      return resource.data.get('driverId', null) == request.auth.uid;
+    }
+
+    function transition(from, to) {
+      return resource.data.status == from && request.resource.data.status == to;
+    }
+
     match /deliveries/{deliveryId} {
       allow read: if isSignedIn();
       allow create, delete: if false;
 
       allow update: if isSignedIn() && (
-        // 1. Aceptar: disponible → pendiente, asignándose a sí mismo
-        (resource.data.status == 'disponible'
-          && request.resource.data.status == 'pendiente'
+        // Aceptar: se asigna a sí mismo
+        (transition('disponible', 'pendiente')
           && request.resource.data.driverId == request.auth.uid
           && changedKeys().hasOnly(['status', 'driverId', 'acceptedAt']))
         ||
-        // 2. Iniciar ruta: pendiente → enRuta
-        (resource.data.driverId == request.auth.uid
-          && resource.data.status == 'pendiente'
-          && request.resource.data.status == 'enRuta'
+        // Conectarse / desconectarse del recorrido
+        (isOwnDelivery()
+          && (transition('pendiente', 'enRuta') || transition('enRuta', 'pendiente'))
           && changedKeys().hasOnly(['status']))
         ||
-        // 2b. Desconectarse (pausa): enRuta → pendiente, solo el estado
-        (resource.data.driverId == request.auth.uid
-          && resource.data.status == 'enRuta'
-          && request.resource.data.status == 'pendiente'
-          && changedKeys().hasOnly(['status']))
-        ||
-        // 3. Completar: enRuta → entregada
-        (resource.data.driverId == request.auth.uid
-          && resource.data.status == 'enRuta'
-          && request.resource.data.status == 'entregada'
+        // Registrar la visita, con o sin recorrido activo
+        (isOwnDelivery()
+          && (transition('pendiente', 'entregada') || transition('enRuta', 'entregada'))
+          && request.resource.data.completion is map
           && changedKeys().hasOnly(['status', 'completedAt', 'completion']))
         ||
-        // 4. Orden de ruta (generar / reoptimizar), sin cambiar estado
-        (resource.data.driverId == request.auth.uid
-          && changedKeys().hasOnly(['routeId', 'routeOrder', 'status'])
-          && request.resource.data.status == resource.data.status)
+        // Orden de ruta sin cambiar el estado (apps ≤ 1.0.2; hoy lo hace el servidor)
+        (isOwnDelivery()
+          && request.resource.data.status == resource.data.status
+          && changedKeys().hasOnly(['routeId', 'routeOrder']))
       );
     }
 
@@ -113,10 +126,13 @@ service cloud.firestore {
       allow read: if isSignedIn() && resource.data.driverId == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.driverId == request.auth.uid
         && routeStatusFromApp();
+      // Progreso o cambio de estado. Si el servidor ya lo marcó 'reemplazada',
+      // la app puede seguir guardando progreso pero no revivirlo.
       allow update: if isSignedIn()
         && resource.data.driverId == request.auth.uid
         && request.resource.data.driverId == request.auth.uid
-        && routeStatusFromApp();
+        && (request.resource.data.status == resource.data.status
+             || (resource.data.status != 'reemplazada' && routeStatusFromApp()));
       allow delete: if false;
     }
 

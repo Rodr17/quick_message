@@ -40,6 +40,7 @@ SUBIR_SIMBOLOS=0 scripts/build_release.sh   # igual, sin subir símbolos (prueba
 
 cd functions && npm test                # planeación y vigilancia de recorridos (node --test)
 cd functions && npm run test:emulador   # vigilarRecorridos contra el emulador de Firestore (en 127.0.0.1:8089)
+cd functions && npm run test:reglas     # firestore.rules: cada escritura de la app, contra el emulador (8089)
 node --test --test-name-pattern="huella" functions/planificacion.test.js   # una sola prueba
 
 firebase deploy --only functions:planificarRuta --project prod
@@ -50,7 +51,7 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - `.vscode/launch.json` trae las dos configuraciones (prod y dev). Con flavors, `flutter run` sin `--flavor` falla.
 - `scripts/deploy_functions.sh` está **obsoleto** (sin `--project`, nombres de funciones viejos): no usarlo.
 - Release: subir `version:` en `pubspec.yaml` antes de cada entrega. Firma con `android/key.properties` + `~/keys/quick_message/quickmessage.jks` (SHA-1 `78:3C:26:50:…`); si falta `key.properties`, el build firma con la llave de debug. Guardar `build/symbols/<versión>` (se borra con `flutter clean`). Ver `scripts/README.md`.
-- Reglas de Firestore: probarlas con el emulador (requiere JDK ≥ 21) antes de publicarlas; cualquier escritura nueva de la app necesita su regla.
+- Reglas de Firestore: `functions/reglas.emulador.test.js` reproduce **cada** escritura de la app con sus campos exactos (requiere el emulador, JDK ≥ 21). Toda escritura nueva o transición de estado nueva necesita su regla **y** su caso ahí; correr `npm run test:reglas` antes de publicar. Registrar la visita se permite desde `pendiente` o `enRuta` (con o sin recorrido activo).
 
 ## Arquitectura
 
