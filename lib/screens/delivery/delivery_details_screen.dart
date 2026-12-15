@@ -11,6 +11,7 @@ import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
 import '../../services/storage_service.dart';
 import '../../utils/user_facing_error.dart';
+import '../../providers/update_controller.dart';
 
 class DeliveryDetailsScreen extends StatefulWidget {
   final String deliveryId;
@@ -59,8 +60,13 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     setState(() => _visitResult = result);
   }
 
-  /// Finaliza la entrega: sube foto, guarda QR, marca entregada
-  Future<void> _terminateDelivery(String deliveryId) async {
+  /// Finaliza la entrega. Mientras se guarda, una actualización obligatoria
+  /// espera (no interrumpe el guardado de la visita).
+  Future<void> _terminateDelivery(String deliveryId) =>
+      context.read<UpdateController>().protect(() => _saveVisit(deliveryId));
+
+  /// Sube foto, guarda QR, marca entregada.
+  Future<void> _saveVisit(String deliveryId) async {
     if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
 

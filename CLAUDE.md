@@ -35,7 +35,8 @@ flutter test                            # pruebas de modelos y repositorios (fak
 flutter test test/data/repositories_test.dart --plain-name "rechaza"   # una prueba
 flutter run -d <id> --flavor prod --dart-define-from-file=config/prod.json   # debug con el simulador de navegación
 flutter run -d <id> --flavor dev  --dart-define-from-file=config/dev.json    # contra app-d2d-qm (sin facturación)
-scripts/build_release.sh                # APK release por ABI, ofuscado, verifica firma y sube símbolos a Crashlytics
+scripts/build_release.sh                # APK release por ABI, ofuscado, verifica firma y sube símbolos a Crashlytics (manual)
+git tag vX.Y.Z && git push origin vX.Y.Z  # publicación normal: GitHub Actions + tu aprobación (docs/ACTUALIZACIONES.md)
 SUBIR_SIMBOLOS=0 scripts/build_release.sh   # igual, sin subir símbolos (pruebas)
 
 cd functions && npm test                # planeación y vigilancia de recorridos (node --test)
@@ -50,7 +51,7 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 
 - `.vscode/launch.json` trae las dos configuraciones (prod y dev). Con flavors, `flutter run` sin `--flavor` falla.
 - `scripts/deploy_functions.sh` está **obsoleto** (sin `--project`, nombres de funciones viejos): no usarlo.
-- Release: subir `version:` en `pubspec.yaml` antes de cada entrega. Firma con `android/key.properties` + `~/keys/quick_message/quickmessage.jks` (SHA-1 `78:3C:26:50:…`); si falta `key.properties`, el build firma con la llave de debug. Guardar `build/symbols/<versión>` (se borra con `flutter clean`). Ver `scripts/README.md`.
+- Release: subir `version:` en `pubspec.yaml` (`X.Y.Z+N`) y escribir sus novedades reales en `CHANGELOG.md` (1–5, lenguaje del conductor; es el "Qué hay de nuevo"). Se publica con un tag `vX.Y.Z` (`.github/workflows/release.yml`). Major/minor obligan a actualizar; patch es opcional salvo `(urgente)`. Firma con `android/key.properties` + `~/keys/quick_message/quickmessage.jks` (SHA-1 `78:3C:26:50:…`); si falta `key.properties`, el build firma con la llave de debug. Guardar `build/symbols/<versión>` (se borra con `flutter clean`). Ver `scripts/README.md`.
 - Reglas de Firestore: `functions/reglas.emulador.test.js` reproduce **cada** escritura de la app con sus campos exactos (requiere el emulador, JDK ≥ 21). Toda escritura nueva o transición de estado nueva necesita su regla **y** su caso ahí; correr `npm run test:reglas` antes de publicar. Registrar la visita se permite desde `pendiente` o `enRuta` (con o sin recorrido activo).
 
 ## Arquitectura
@@ -83,6 +84,8 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 **Maps y costos de Google:** la app no llama a servicios web de pago de Google. El mapa dibuja los trazos del plan, las distancias de "Deudor" son en línea recta (calculadas en el teléfono) y solo Maps SDK / Navigation SDK usan la clave del flavor. No reintroducir llamadas a Directions/Routes por tarjeta o por parada.
 
 **Fallas de navegación:** `ActiveTrackingScreen` convierte cada `NavigationRouteStatus` en un `_NavigationFailure` tipado (sin conexión, sin GPS, dirección inválida, servicio no disponible, términos) con Reintentar y "Abrir en Google Maps" (`ExternalNavigation`). Se reportan con `AnalyticsService.logNavigationError` (evento `navegacion_error` + no fatal en Crashlytics). El mapa muestra una franja "Sin conexión" (`connectivity_plus`).
+
+**Actualizaciones sin tienda (desde 1.1.0):** `UpdateController` escucha `config/app_version` (lo escribe solo el CI; lectura pública) y el router redirige a `/actualizar` mientras `mustBlock`. Descarga desde Storage `app_releases/` (lectura pública), verifica SHA-256 y abre el instalador (`MainActivity.kt`, canal `quick_message/updater`). Envolver con `UpdateController.protect` cualquier guardado que no deba interrumpirse. Detalle en `docs/ACTUALIZACIONES.md`.
 
 **Tarjeta bancaria:** la app nunca guarda ni lee el número. `BankCardService` lo manda a la callable `guardarTarjeta`, que lo cifra (AES-256-GCM, secreto `TARJETA_LLAVE`) y deja `cardNumberCifrado` + `last4`. `cifrarTarjetasEnClaro` (cada hora) cifra lo que llegue en claro de versiones viejas.
 

@@ -27,6 +27,13 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*');
     }
 
+    // ACTUALIZACIONES: APK publicados por el CI. Lectura sin sesión (se
+    // descargan desde la pantalla de bloqueo, también antes del login).
+    match /app_releases/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // EVIDENCIA DE ENTREGAS: cualquier conductor autenticado puede subir;
     // solo lectura para autenticados
     match /delivery_evidence/{fileName} {

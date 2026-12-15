@@ -142,6 +142,15 @@ service cloud.firestore {
       allow write: if isSignedIn() && request.auth.uid == driverId;
     }
 
+    // ===== VERSIÓN PUBLICADA (actualizaciones sin tienda) =====
+    // La escribe solo el CI (cuenta de servicio). Lectura sin sesión: una
+    // versión obligatoria bloquea también la pantalla de login.
+    // app_version_qa: canal de ensayo (compilaciones con UPDATE_DOC=app_version_qa).
+    match /config/{doc} {
+      allow read: if doc in ['app_version', 'app_version_qa'];
+      allow write: if false;
+    }
+
     // ===== SOLO SERVIDOR (Cloud Functions / panel) =====
     match /password_reset_codes/{email} {
       allow read, write: if false;

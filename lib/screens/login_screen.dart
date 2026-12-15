@@ -6,6 +6,7 @@ import '../config/app_colors.dart';
 import '../config/app_text_styles.dart';
 import '../config/app_spacing.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/common/app_version_label.dart';
 import '../widgets/common/gradient_button.dart';
 import '../widgets/common/custom_input_field.dart';
 
@@ -208,6 +209,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 textAlign: TextAlign.center,
                 style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary, height: 1.33),
               ),
+
+              SizedBox(height: 8.h),
+              const AppVersionLabel(),
 
               SizedBox(height: 10.h),
             ],

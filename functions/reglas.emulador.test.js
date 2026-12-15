@@ -266,3 +266,31 @@ test('perfil: crear y editar el propio sin campos privilegiados', async () => {
   await assertFails(updateDoc(ref, { role: 'admin' }));
   await assertFails(getDoc(doc(fs, 'users', OTRO)));
 });
+
+// ---------------------------------------------------------------- actualizaciones
+
+test('versión publicada: cualquiera la lee (también sin sesión), nadie la escribe desde la app', async () => {
+  await sembrar({
+    'config/app_version': { version: '1.1.0', build: 9 },
+    'config/app_version_qa': { version: '1.2.0', build: 11 },
+    'config/operacion': { maxParadasPorRuta: 40 },
+  });
+  const anonimo = env.unauthenticatedContext().firestore();
+  await assertSucceeds(getDoc(doc(anonimo, 'config', 'app_version')));
+  await assertSucceeds(getDoc(doc(anonimo, 'config', 'app_version_qa')));
+  await assertFails(setDoc(doc(db(), 'config', 'app_version_qa'), { version: '9.9.9' }));
+  await assertSucceeds(getDoc(doc(db(), 'config', 'app_version')));
+  await assertFails(setDoc(doc(db(), 'config', 'app_version'), { version: '9.9.9' }));
+  await assertFails(updateDoc(doc(db(), 'config', 'app_version'), { minimaRequerida: '0.0.0' }));
+  // el resto de config sigue cerrado
+  await assertFails(getDoc(doc(anonimo, 'config', 'operacion')));
+  await assertFails(getDoc(doc(db(), 'config', 'operacion')));
+});
+
+test('el conductor reporta su versión instalada en su perfil (UpdateRepository)', async () => {
+  await sembrar({ [`users/${CONDUCTOR}`]: { id: CONDUCTOR, name: 'QA' }, [`users/${OTRO}`]: { id: OTRO } });
+  await assertSucceeds(updateDoc(doc(db(), 'users', CONDUCTOR), {
+    appVersion: '1.1.0', appBuild: 9, appVersionAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(db(), 'users', OTRO), { appVersion: '1.1.0' }));
+});

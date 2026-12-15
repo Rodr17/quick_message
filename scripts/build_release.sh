@@ -57,7 +57,7 @@ for ABI in arm64-v8a armeabi-v7a; do
 
   cp "$ORIGEN" "$DESTINO"
   printf '✅ %-45s %6.1f MB  SHA-256 %s\n' "$(basename "$DESTINO")" \
-    "$(echo "$(stat -c %s "$DESTINO")/1048576" | bc -l)" "$(sha256sum "$DESTINO" | cut -d' ' -f1)"
+    "$(awk -v b="$(stat -c %s "$DESTINO")" 'BEGIN{print b/1048576}')" "$(sha256sum "$DESTINO" | cut -d' ' -f1)"
 done
 
 if [ "${SUBIR_SIMBOLOS:-1}" = "1" ]; then

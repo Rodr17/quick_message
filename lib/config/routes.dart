@@ -21,20 +21,31 @@ import '../screens/help/help_support_screen.dart';
 import '../screens/profile/terms_view_screen.dart';
 import '../screens/profile/bank_card_screen.dart';
 import '../providers/auth_provider.dart';
+import '../providers/update_controller.dart';
+import '../screens/update/update_screen.dart';
 import '../services/analytics_service.dart';
 
 // Para acceder al BuildContext desde el router
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
-GoRouter createAppRouter(AuthProvider authProvider) {
+GoRouter createAppRouter(AuthProvider authProvider, UpdateController updates) {
   return GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/',
-    refreshListenable: authProvider,
+    refreshListenable: Listenable.merge([authProvider, updates]),
     observers: [AnalyticsService.instance.observer],
     redirect: (BuildContext context, GoRouterState state) {
       final isAuthenticated = authProvider.isAuthenticated;
       final currentPath = state.matchedLocation;
+
+      // Actualización obligatoria (major/minor): nada más se puede usar, ni el
+      // login. Se espera a que termine de guardarse una visita (protect()).
+      if (updates.mustBlock) {
+        return currentPath == '/actualizar' ? null : '/actualizar';
+      }
+      if (currentPath == '/actualizar' && !updates.hasUpdate) {
+        return isAuthenticated ? '/home' : '/login';
+      }
 
       if (currentPath == '/') {
         return isAuthenticated ? '/home' : '/login';
@@ -45,6 +56,7 @@ GoRouter createAppRouter(AuthProvider authProvider) {
     },
     routes: [
       GoRoute(path: '/login', name: 'login', builder: (context, state) => const LoginScreen()),
+      GoRoute(path: '/actualizar', name: 'update', builder: (context, state) => const UpdateScreen()),
       GoRoute(path: '/register', name: 'register', builder: (context, state) => const RegisterFlowScreen()),
       GoRoute(
         path: '/forgot-password-step1',

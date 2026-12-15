@@ -138,6 +138,10 @@ class AnalyticsService {
 }
 
 extension AppErrorReporting on AnalyticsService {
+  /// Pasos de la actualización sin tienda (`actualizacion_detectada`,
+  /// `actualizacion_iniciada`, `actualizacion_descargada`…).
+  Future<void> logUpdateEvent(String name, Map<String, Object> parameters) => _logEvent(name, parameters);
+
   /// Error mostrado al conductor: evento `error_app` (acción + código, para
   /// tableros y alertas) y no fatal en Crashlytics con la traza original.
   Future<void> logAppError({required String action, required String code, required Object error, StackTrace? stack}) async {

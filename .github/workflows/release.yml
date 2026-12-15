@@ -1,0 +1,210 @@
+# Publica una versión de Quick Message a los teléfonos, sin tiendas.
+#
+#   1. Sube `version:` en pubspec.yaml y escribe sus novedades en CHANGELOG.md.
+#   2. git tag v1.1.0 && git push origin v1.1.0
+#   3. Este workflow valida, prueba y compila; luego ESPERA tu aprobación
+#      (entorno "produccion") y publica: APK a Firebase Storage + config/app_version.
+#
+# Configuración (una sola vez): scripts/ci/configurar_github.sh y docs/ACTUALIZACIONES.md.
+name: Publicar versión
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+concurrency:
+  group: publicar-version
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.44.9'
+  PROYECTO: quick-message-dc139
+  BASE_FIRESTORE: default
+  BUCKET: quick-message-dc139.firebasestorage.app
+  APP_ID_CRASHLYTICS: '1:57072101570:android:4d889ccf703e1ad207335b'
+
+jobs:
+  validar:
+    name: Validar y probar
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: El tag coincide con pubspec.yaml
+        id: version
+        run: |
+          COMPLETA=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
+          VERSION=${COMPLETA%%+*}
+          BUILD=${COMPLETA##*+}
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con pubspec.yaml ($COMPLETA)"; exit 1
+          fi
+          [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "::error::pubspec.yaml debe traer número de compilación (X.Y.Z+N)"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
+      - name: Novedades de CHANGELOG.md
+        run: python3 scripts/ci/novedades.py "${{ steps.version.outputs.version }}" > novedades.json && cat novedades.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novedades
+          path: novedades.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'   # emulador de Firestore
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package.json
+
+      - name: App - analyze y pruebas
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Functions y reglas de Firestore (emulador)
+        run: |
+          npm --prefix functions install --no-audit --no-fund
+          npm --prefix functions test
+          npx -y firebase-tools@latest emulators:exec --only firestore --project demo-quick-message \
+            "npm --prefix functions run test:reglas"
+
+  compilar:
+    name: Compilar APK firmados
+    needs: validar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Llave de firma (secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::Falta el secret RELEASE_KEYSTORE_BASE64"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/quickmessage.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/quickmessage.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+
+      - name: Compilar (ofuscado, un APK por procesador, verifica la firma)
+        env:
+          SUBIR_SIMBOLOS: '0'
+        run: |
+          flutter pub get
+          scripts/build_release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: build/app/outputs/flutter-apk/QuickMessage-v*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simbolos
+          path: build/symbols/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Borrar la llave del runner
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/quickmessage.jks"
+
+  publicar:
+    name: Publicar a los conductores
+    needs: [validar, compilar]
+    runs-on: ubuntu-latest
+    # Requiere tu aprobación (Settings → Environments → produccion → Required reviewers).
+    environment: produccion
+    permissions:
+      contents: write   # GitHub Release (respaldo)
+      id-token: write   # Workload Identity Federation (sin llaves JSON)
+    env:
+      VERSION: ${{ needs.validar.outputs.version }}
+      BUILD: ${{ needs.validar.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefactos
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SA_EMAIL }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: La versión es mayor que la publicada
+        run: |
+          python3 scripts/ci/publicar_version.py --proyecto "$PROYECTO" --base "$BASE_FIRESTORE" \
+            --version "$VERSION" --build "$BUILD" --novedades artefactos/novedades/novedades.json --solo-validar
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Símbolos a Crashlytics
+        run: |
+          npx -y firebase-tools@latest crashlytics:symbols:upload --app="$APP_ID_CRASHLYTICS" \
+            --project "$PROYECTO" "artefactos/simbolos/$VERSION+$BUILD"
+
+      - name: APK a Firebase Storage
+        run: |
+          gcloud storage cp artefactos/apks/QuickMessage-v$VERSION-*.apk "gs://$BUCKET/app_releases/$VERSION/" \
+            --cache-control="public, max-age=31536000, immutable"
+
+      - name: Publicar config/app_version (los teléfonos la reciben en segundos)
+        run: |
+          python3 scripts/ci/publicar_version.py --proyecto "$PROYECTO" --base "$BASE_FIRESTORE" \
+            --version "$VERSION" --build "$BUILD" --novedades artefactos/novedades/novedades.json \
+            --apks artefactos/apks --ruta "app_releases/$VERSION"
+
+      - name: Notas del GitHub Release
+        run: |
+          python3 - <<'PY' > notas.md
+          import json
+          d = json.load(open("artefactos/novedades/novedades.json"))
+          print("\n".join(f"- {c}" for c in d["novedades"][0]["cambios"]))
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: notas.md
+          files: artefactos/apks/QuickMessage-v*.apk
+          fail_on_unmatched_files: true

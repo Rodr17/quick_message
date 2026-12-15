@@ -11,6 +11,8 @@ import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/update_controller.dart';
+import '../../widgets/common/app_version_label.dart';
 import '../../services/storage_service.dart';
 import '../../utils/user_facing_error.dart';
 
@@ -377,6 +379,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
+                  SizedBox(height: 16.h),
+                  const _UpdateAvailableChip(),
+                  const AppVersionLabel(prefix: 'Quick Message D2D · '),
+                  SizedBox(height: 22.h),
                 ],
               ),
             ),
@@ -553,6 +559,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Aviso en el Perfil cuando hay un patch opcional (el conductor lo pospuso).
+class _UpdateAvailableChip extends StatelessWidget {
+  const _UpdateAvailableChip();
+
+  @override
+  Widget build(BuildContext context) {
+    final version = context.select<UpdateController, String?>((c) => c.hasUpdate ? c.release?.version.toString() : null);
+    if (version == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(bottom: 10.h),
+      child: TextButton.icon(
+        onPressed: () => context.push('/actualizar'),
+        icon: Icon(Icons.system_update_rounded, size: 18.sp, color: const Color(0xFF2E7D32)),
+        label: Text(
+          'Actualización disponible: v$version',
+          style: TextStyle(fontFamily: 'Inter', fontSize: 14.sp, fontWeight: FontWeight.w600, color: const Color(0xFF2E7D32)),
+        ),
+        style: TextButton.styleFrom(
+          backgroundColor: const Color(0xFFE8F5E9),
+          minimumSize: Size(0, 44.h),
+          padding: EdgeInsets.symmetric(horizontal: 14.w),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         ),
       ),
     );

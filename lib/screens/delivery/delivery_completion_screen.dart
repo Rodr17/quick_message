@@ -13,6 +13,7 @@ import '../../models/delivery.dart';
 import '../../widgets/common/custom_button.dart';
 import '../../widgets/common/custom_input_field.dart';
 import '../../utils/user_facing_error.dart';
+import '../../providers/update_controller.dart';
 
 class DeliveryCompletionScreen extends StatefulWidget {
   final String deliveryId;
@@ -77,7 +78,10 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
     );
   }
 
-  Future<void> _completeDelivery() async {
+  /// Mientras se guarda, una actualización obligatoria espera.
+  Future<void> _completeDelivery() => context.read<UpdateController>().protect(_saveVisit);
+
+  Future<void> _saveVisit() async {
     if (!_formKey.currentState!.validate()) return;
 
     if (_evidencePhoto == null) {

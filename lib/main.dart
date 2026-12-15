@@ -15,9 +15,12 @@ import 'data/delivery_repository.dart';
 import 'data/faq_repository.dart';
 import 'data/payment_repository.dart';
 import 'data/route_repository.dart';
+import 'data/update_repository.dart';
 import 'providers/auth_provider.dart';
 import 'providers/delivery_provider.dart';
 import 'providers/faq_provider.dart';
+import 'providers/update_controller.dart';
+import 'services/app_updater_service.dart';
 import 'services/analytics_service.dart';
 import 'utils/firestore_client.dart';
 
@@ -106,6 +109,28 @@ class _QuickMessageState extends State<QuickMessage> {
   late final GoRouter _router;
   bool _isRouterInitialized = false;
 
+  /// Con sesión: reporta la versión instalada (para el panel) y ofrece una vez
+  /// por sesión los patch opcionales. Los obligatorios los aplica el router.
+  void _watchUpdates(AuthProvider auth, UpdateController updates) {
+    void check() {
+      final uid = auth.isAuthenticated ? auth.firebaseUser?.uid : null;
+      if (uid == null) return;
+      updates.reportInstalledVersion(uid);
+      // El patch se ofrece al llegar a Inicio: si se abriera desde Login o
+      // Splash, su goNamed('home') reemplazaría la pila y cerraría el aviso.
+      if (updates.shouldOfferOptional && _router.routerDelegate.currentConfiguration.uri.path == '/home') {
+        updates.markOptionalOffered();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_router.routerDelegate.currentConfiguration.uri.path == '/home') _router.push('/actualizar');
+        });
+      }
+    }
+
+    auth.addListener(check);
+    updates.addListener(check);
+    _router.routerDelegate.addListener(check);
+  }
+
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
@@ -121,14 +146,22 @@ class _QuickMessageState extends State<QuickMessage> {
           ),
         ),
         ChangeNotifierProvider(create: (_) => FaqProvider(repository: FaqRepository())),
+        // Actualizaciones sin tienda: escucha config/app_version desde el arranque
+        // (también sin sesión) y el router bloquea si es obligatoria.
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (_) => UpdateController(repository: UpdateRepository(), updater: AppUpdaterService())..start(),
+        ),
       ],
       child: Builder(
         builder: (context) {
           // Inicializar el router aquí porque necesitamos el authProvider del context
           if (!_isRouterInitialized) {
             final authProvider = context.read<AuthProvider>();
-            _router = createAppRouter(authProvider);
+            final updates = context.read<UpdateController>();
+            _router = createAppRouter(authProvider, updates);
             _isRouterInitialized = true;
+            _watchUpdates(authProvider, updates);
           }
 
           return ScreenUtilInit(
