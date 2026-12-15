@@ -12,6 +12,7 @@ import '../../services/storage_service.dart';
 import '../../models/delivery.dart';
 import '../../widgets/common/custom_button.dart';
 import '../../widgets/common/custom_input_field.dart';
+import '../../utils/user_facing_error.dart';
 
 class DeliveryCompletionScreen extends StatefulWidget {
   final String deliveryId;
@@ -46,10 +47,10 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
       if (photo != null) {
         setState(() => _evidencePhoto = File(photo.path));
       }
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al tomar foto: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(UserFacingError.report(e, st, AppAction.camara))));
     }
   }
 
@@ -115,17 +116,20 @@ class _DeliveryCompletionScreenState extends State<DeliveryCompletionScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(deliveryProvider.errorMessage ?? 'Error al completar entrega'),
+            content: Text(deliveryProvider.errorMessage ?? 'No se pudo guardar la visita. Intenta de nuevo.'),
             backgroundColor: AppColors.errorRed,
           ),
         );
       }
-    } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.errorRed));
+    } catch (e, st) {
+      final message = UserFacingError.report(e, st, AppAction.subirFoto);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message), backgroundColor: AppColors.errorRed, duration: const Duration(seconds: 6)),
+        );
+      }
     } finally {
-      setState(() => _isSubmitting = false);
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 

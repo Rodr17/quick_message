@@ -137,6 +137,19 @@ class AnalyticsService {
   }
 }
 
+extension AppErrorReporting on AnalyticsService {
+  /// Error mostrado al conductor: evento `error_app` (acción + código, para
+  /// tableros y alertas) y no fatal en Crashlytics con la traza original.
+  Future<void> logAppError({required String action, required String code, required Object error, StackTrace? stack}) async {
+    await _logEvent('error_app', {'accion': action, 'codigo': code.length > 100 ? code.substring(0, 100) : code});
+    try {
+      await FirebaseCrashlytics.instance.recordError(error, stack, reason: 'error_app: $action ($code)', fatal: false);
+    } catch (e) {
+      debugPrint('⚠️ Crashlytics recordError: $e');
+    }
+  }
+}
+
 /// Error no fatal que se reporta a Crashlytics cuando falla la navegación.
 class NavigationFailureReport implements Exception {
   final String reason;

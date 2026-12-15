@@ -8,6 +8,7 @@ import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../widgets/common/gradient_button.dart';
+import '../../utils/user_facing_error.dart';
 
 /// Pantalla para capturar una fotografía del domicilio como evidencia de entrega.
 ///
@@ -40,10 +41,11 @@ class _CapturePhotoScreenState extends State<CapturePhotoScreen> {
       if (pickedFile != null && mounted) {
         setState(() => _capturedPhoto = File(pickedFile.path));
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = UserFacingError.report(e, st, AppAction.camara);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al acceder a la cámara: $e'), backgroundColor: AppColors.errorRed),
+          SnackBar(content: Text(message), backgroundColor: AppColors.errorRed),
         );
       }
     } finally {

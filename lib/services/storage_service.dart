@@ -13,7 +13,9 @@ class StorageService {
       final downloadUrl = await uploadTask.ref.getDownloadURL();
       return downloadUrl;
     } catch (e) {
-      throw Exception('Error al subir el archivo: $e');
+      // Se relanza el error original (FirebaseException) para que la pantalla
+      // muestre la causa real en español (ver UserFacingError).
+      rethrow;
     }
   }
 

@@ -10,6 +10,7 @@ import '../../config/app_spacing.dart';
 import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
 import '../../services/storage_service.dart';
+import '../../utils/user_facing_error.dart';
 
 class DeliveryDetailsScreen extends StatefulWidget {
   final String deliveryId;
@@ -93,16 +94,19 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(deliveryProvider.errorMessage ?? 'Error al completar la entrega'),
+            content: Text(deliveryProvider.errorMessage ?? 'No se pudo guardar la visita. Intenta de nuevo.'),
             backgroundColor: AppColors.errorRed,
+            duration: const Duration(seconds: 6),
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      // Falla al subir la foto (la visita aún no se guarda): los datos siguen en pantalla.
+      final message = UserFacingError.report(e, st, AppAction.subirFoto);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error inesperado: $e'), backgroundColor: AppColors.errorRed));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message), backgroundColor: AppColors.errorRed, duration: const Duration(seconds: 6)),
+        );
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

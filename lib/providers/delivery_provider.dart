@@ -11,6 +11,7 @@ import '../services/location_service.dart';
 import '../services/route_planning_service.dart';
 import '../services/tracking_service.dart';
 import '../services/analytics_service.dart';
+import '../utils/user_facing_error.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show DocumentSnapshot;
 
 export '../data/delivery_repository.dart' show DeliveryUnavailableException;
@@ -79,11 +80,11 @@ class DeliveryProvider extends ChangeNotifier {
     if (_subscriptions.containsKey(key)) return;
     _subscriptions[key] = stream().listen(
       onData,
-      onError: (error) {
+      onError: (Object error, StackTrace stack) {
         // Un stream de Firestore que emite error queda cerrado: se descarta
         // para que la siguiente llamada cree uno nuevo.
         _subscriptions.remove(key)?.cancel();
-        _errorMessage = '$errorPrefix: $error';
+        _errorMessage = UserFacingError.report(error, stack, AppAction.cargarEntregas);
         notifyListeners();
       },
     );
@@ -146,9 +147,9 @@ class DeliveryProvider extends ChangeNotifier {
       _currentPosition = await _locationService.getCurrentLocation();
       _isLoading = false;
       notifyListeners();
-    } catch (e) {
+    } catch (e, st) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = UserFacingError.report(e, st, AppAction.ubicacion);
       notifyListeners();
     }
   }
@@ -202,8 +203,15 @@ class DeliveryProvider extends ChangeNotifier {
               amount: delivery.payment,
               deliveryType: delivery.deliveryType,
             )
-            .catchError((e) {
+            .catchError((Object e, StackTrace st) {
+              // No se le muestra al conductor (la visita sí quedó), pero se reporta.
               debugPrint('Error al crear registro de pago: $e');
+              AnalyticsService.instance.logAppError(
+                action: 'crearPago',
+                code: UserFacingError.codeOf(e),
+                error: e,
+                stack: st,
+              );
             });
       }
 
@@ -211,9 +219,9 @@ class DeliveryProvider extends ChangeNotifier {
       _selectedDelivery = null;
       notifyListeners();
       return true;
-    } catch (e) {
+    } catch (e, st) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = UserFacingError.report(e, st, AppAction.registrarVisita);
       notifyListeners();
       return false;
     }
@@ -319,7 +327,7 @@ class DeliveryProvider extends ChangeNotifier {
 
             notifyListeners();
           },
-          onError: (error) {
+          onError: (Object error, StackTrace stack) {
             debugPrint('❌ ERROR al cargar entregas pendientes: $error');
             // Un stream de Firestore que emite error queda cerrado. Se descarta
             // para que la siguiente llamada (p. ej. tras volver a iniciar
@@ -327,7 +335,7 @@ class DeliveryProvider extends ChangeNotifier {
             _pendingDeliveriesSubscription?.cancel();
             _pendingDeliveriesSubscription = null;
             _currentDriverId = null;
-            _errorMessage = 'Error al cargar entregas pendientes: $error';
+            _errorMessage = UserFacingError.report(error, stack, AppAction.cargarEntregas);
             notifyListeners();
           },
         );
@@ -403,8 +411,8 @@ class DeliveryProvider extends ChangeNotifier {
         force: force,
       );
       return result.routeId;
-    } catch (e) {
-      _errorMessage = e.toString();
+    } catch (e, st) {
+      _errorMessage = UserFacingError.report(e, st, AppAction.planearRuta);
       return null;
     } finally {
       _isLoading = false;
@@ -447,8 +455,8 @@ class DeliveryProvider extends ChangeNotifier {
 
       AnalyticsService.instance.logRouteStarted(deliveryId: route.routeId);
       return true;
-    } catch (e) {
-      _errorMessage = 'Error al iniciar ruta: $e';
+    } catch (e, st) {
+      _errorMessage = UserFacingError.report(e, st, AppAction.conectarRecorrido);
       return false;
     } finally {
       _isLoading = false;
@@ -559,8 +567,8 @@ class DeliveryProvider extends ChangeNotifier {
       );
       notifyListeners();
       return true;
-    } catch (e) {
-      _errorMessage = 'Error al marcar llegada: $e';
+    } catch (e, st) {
+      _errorMessage = UserFacingError.report(e, st, AppAction.registrarLlegada);
       notifyListeners();
       return false;
     }
@@ -585,8 +593,8 @@ class DeliveryProvider extends ChangeNotifier {
       );
       notifyListeners();
       return true;
-    } catch (e) {
-      _errorMessage = 'Error al marcar salida: $e';
+    } catch (e, st) {
+      _errorMessage = UserFacingError.report(e, st, AppAction.registrarSalida);
       notifyListeners();
       return false;
     }

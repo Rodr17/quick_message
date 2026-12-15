@@ -19,6 +19,7 @@ import '../../models/driver_route.dart';
 import '../../utils/polyline_utils.dart';
 import '../../services/analytics_service.dart';
 import '../driver/active_tracking_screen.dart';
+import '../../utils/user_facing_error.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
@@ -78,12 +79,13 @@ class _MapScreenState extends State<MapScreen> {
         deliveryProvider.listenToPendingDeliveries(uid);
         deliveryProvider.listenToCurrentPlan(uid);
       }
-    } catch (e) {
+    } catch (e, st) {
       developer.log('Error initializing map: $e');
+      final message = UserFacingError.report(e, st, AppAction.abrirMapa);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al inicializar el mapa: $e'),
+            content: Text(message),
             backgroundColor: AppColors.errorRed,
             duration: const Duration(seconds: 5),
           ),
@@ -260,11 +262,12 @@ class _MapScreenState extends State<MapScreen> {
       }
 
       Navigator.push(context, MaterialPageRoute(builder: (_) => ActiveTrackingScreen(routeId: routeId)));
-    } catch (e) {
+    } catch (e, st) {
       developer.log('Error iniciando navegación: $e');
+      final message = UserFacingError.report(e, st, AppAction.conectarRecorrido);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al iniciar la navegación: $e'), backgroundColor: AppColors.errorRed),
+          SnackBar(content: Text(message), backgroundColor: AppColors.errorRed),
         );
       }
     } finally {

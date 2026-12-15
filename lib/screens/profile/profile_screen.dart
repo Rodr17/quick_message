@@ -12,6 +12,7 @@ import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/storage_service.dart';
+import '../../utils/user_facing_error.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -49,12 +50,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Foto de perfil actualizada'), backgroundColor: AppColors.primaryGreen),
       );
-    } catch (e) {
+    } catch (e, st) {
+      final message = UserFacingError.report(e, st, AppAction.actualizarPerfil);
       if (!mounted) return;
       setState(() => _avatarImage = null);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error al actualizar la foto: $e'), backgroundColor: AppColors.errorRed));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: AppColors.errorRed));
     } finally {
       if (mounted) setState(() => _isUploadingAvatar = false);
     }
