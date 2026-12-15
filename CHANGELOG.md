@@ -10,6 +10,9 @@ actualizar (ver docs/ACTUALIZACIONES.md). Reglas:
   (corrección urgente) agrega `(urgente)` al final del título.
 - El CI no publica si falta la sección de la versión del tag.
 
+## 1.2.0 — 2026-12-15
+- La app se actualiza sola: avisa cuando hay una versión nueva. Solo versiones mayores y menores, parches opcionales
+
 ## 1.1.0 — 2026-12-15
 - La app se actualiza sola: avisa cuando hay una versión nueva y la instala sin pasar por la tienda
 - Ves tu versión instalada al pie del inicio de sesión y de tu perfil
