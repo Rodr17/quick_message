@@ -18,6 +18,9 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.44.9'
+  # Fija la versión: la 16.x exige Java 25 (el emulador usa 21 y Crashlytics 17).
+  # Subirla solo junto con java-version.
+  FIREBASE_TOOLS_VERSION: '15.40.0'
   PROYECTO: quick-message-dc139
   BASE_FIRESTORE: default
   BUCKET: quick-message-dc139.firebasestorage.app
@@ -79,7 +82,7 @@ jobs:
         run: |
           npm --prefix functions install --no-audit --no-fund
           npm --prefix functions test
-          npx -y firebase-tools@latest emulators:exec --only firestore --project demo-quick-message \
+          npx -y firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }} emulators:exec --only firestore --project demo-quick-message \
             "npm --prefix functions run test:reglas"
 
   compilar:
@@ -178,7 +181,7 @@ jobs:
 
       - name: Símbolos a Crashlytics
         run: |
-          npx -y firebase-tools@latest crashlytics:symbols:upload --app="$APP_ID_CRASHLYTICS" \
+          npx -y firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }} crashlytics:symbols:upload --app="$APP_ID_CRASHLYTICS" \
             --project "$PROYECTO" "artefactos/simbolos/$VERSION"
 
       - name: APK a Firebase Storage
