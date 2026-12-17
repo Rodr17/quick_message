@@ -7,6 +7,8 @@ import '../../config/app_text_styles.dart';
 import '../../models/delivery.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/delivery_provider.dart';
+import '../../utils/fechas.dart';
+import '../../widgets/common/delivery_status_badge.dart';
 
 class AlertsScreen extends StatefulWidget {
   const AlertsScreen({super.key});
@@ -93,28 +95,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
         );
       },
     );
-  }
-
-  String _formatDate(DateTime? date) {
-    if (date == null) return '—';
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final hour = date.hour > 12 ? date.hour - 12 : (date.hour == 0 ? 12 : date.hour);
-    final period = date.hour >= 12 ? 'PM' : 'AM';
-    final minute = date.minute.toString().padLeft(2, '0');
-    return '${months[date.month - 1]} ${date.day.toString().padLeft(2, '0')}, ${date.year} at $hour:$minute $period';
-  }
-
-  String _statusLabel(DeliveryStatus status) {
-    switch (status) {
-      case DeliveryStatus.entregada:
-        return 'Entregado';
-      case DeliveryStatus.enRuta:
-        return 'En progreso';
-      case DeliveryStatus.pendiente:
-        return 'Pendiente';
-      case DeliveryStatus.disponible:
-        return 'Disponible';
-    }
   }
 
   @override
@@ -222,8 +202,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
                           return _buildDeliveryCard(
                             name: delivery.debtorName,
                             type: delivery.deliveryType.label,
-                            date: _formatDate(date),
-                            status: _statusLabel(delivery.status),
+                            date: date == null ? 'Sin fecha' : fechaHora(date),
+                            status: delivery.status,
                             showPDFButton: false,
                           );
                         },
@@ -277,7 +257,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
     required String name,
     required String type,
     required String date,
-    required String status,
+    required DeliveryStatus status,
     required bool showPDFButton,
   }) {
     return Container(
@@ -311,7 +291,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                   ],
                 ),
               ),
-              _buildStatusBadge(status),
+              DeliveryStatusBadge(status: status, verticalPadding: AppSpacing.xs),
             ],
           ),
           SizedBox(height: 6.h),
@@ -339,43 +319,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
           ],
         ],
       ),
-    );
-  }
-
-  Widget _buildStatusBadge(String status) {
-    Color startColor, endColor;
-    Color? mediumColor;
-
-    switch (status) {
-      case 'Entregado':
-        startColor = AppColors.primaryGreen;
-        endColor = AppColors.secondaryYellow;
-        break;
-      case 'En progreso':
-        startColor = const Color(0xFF0779BE);
-        mediumColor = AppColors.accentBlue;
-        endColor = const Color(0xFF99E6FF);
-        break;
-      case 'Pendiente':
-        startColor = AppColors.errorRed;
-        endColor = const Color(0xFFFF0000);
-        break;
-      default:
-        startColor = Colors.grey;
-        endColor = Colors.grey;
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: AppSpacing.xs),
-      decoration: ShapeDecoration(
-        gradient: LinearGradient(
-          colors: (mediumColor != null) ? [startColor, mediumColor, endColor] : [startColor, endColor],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
-      ),
-      child: Text(status, style: AppTextStyles.badge.copyWith(color: Colors.white)),
     );
   }
 }

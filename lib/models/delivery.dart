@@ -1,7 +1,20 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firestore_parsing.dart';
 
-enum DeliveryStatus { disponible, pendiente, enRuta, entregada }
+enum DeliveryStatus {
+  disponible,
+  pendiente,
+  enRuta,
+  entregada;
+
+  /// Texto que ve el conductor.
+  String get label => switch (this) {
+    DeliveryStatus.disponible => 'Disponible',
+    DeliveryStatus.pendiente => 'Pendiente',
+    DeliveryStatus.enRuta => 'En progreso',
+    DeliveryStatus.entregada => 'Entregado',
+  };
+}
 
 enum Priority { alta, media, baja }
 
@@ -88,7 +101,8 @@ class Delivery {
       distance: fsDoubleOrNull(data['distance']),
       // El importador del panel aún no escribe createdAt: se usa la fecha de
       // aceptación/asignación como respaldo para no inventar "ahora".
-      createdAt: _fecha(data['createdAt']) ?? _fecha(data['acceptedAt']) ?? _fecha(data['assignedAt']) ?? DateTime.now(),
+      createdAt:
+          _fecha(data['createdAt']) ?? _fecha(data['acceptedAt']) ?? _fecha(data['assignedAt']) ?? DateTime.now(),
       routeOrder: fsIntOrNull(data['routeOrder']),
       routeId: fsStringOrNull(data['routeId']),
     );

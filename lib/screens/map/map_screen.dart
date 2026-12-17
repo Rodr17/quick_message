@@ -34,6 +34,10 @@ class _MapScreenState extends State<MapScreen> {
   Set<Polyline> _routePolylines = {};
   bool _isLoadingRoute = false;
   String _lastPlanKey = '';
+
+  /// El primer encuadre muestra la ubicación y las entregas; después la
+  /// cámara queda en manos del conductor.
+  bool _encuadreInicialHecho = false;
   String _lastAllDeliveryIds = '';
   DeliveryType? _deliveryTypeFilter;
 
@@ -144,6 +148,39 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _markers = newMarkers;
     });
+    _encuadrarEntregas();
+  }
+
+  /// Ajusta la cámara una sola vez para que se vean la ubicación del conductor
+  /// y sus entregas cercanas (con el zoom inicial quedaban fuera de la vista).
+  Future<void> _encuadrarEntregas() async {
+    final controller = _mapController;
+    final position = context.read<DeliveryProvider>().currentPosition;
+    if (_encuadreInicialHecho || controller == null || position == null || _markers.isEmpty) return;
+    _encuadreInicialHecho = true;
+
+    // Solo entregas a 10 km o menos: una lejana alejaría el mapa de más.
+    const radioMaximo = 0.09; // ~10 km en grados
+    final puntos = [
+      LatLng(position.latitude, position.longitude),
+      for (final m in _markers)
+        if ((m.position.latitude - position.latitude).abs() < radioMaximo &&
+            (m.position.longitude - position.longitude).abs() < radioMaximo)
+          m.position,
+    ];
+    if (puntos.length < 2) return;
+
+    final lats = puntos.map((p) => p.latitude);
+    final lngs = puntos.map((p) => p.longitude);
+    final bounds = LatLngBounds(
+      southwest: LatLng(lats.reduce((a, b) => a < b ? a : b), lngs.reduce((a, b) => a < b ? a : b)),
+      northeast: LatLng(lats.reduce((a, b) => a > b ? a : b), lngs.reduce((a, b) => a > b ? a : b)),
+    );
+    try {
+      await controller.animateCamera(CameraUpdate.newLatLngBounds(bounds, 60));
+    } catch (e) {
+      developer.log('No se pudo encuadrar las entregas: $e');
+    }
   }
 
   double _getMarkerColor(Priority priority) {
@@ -347,6 +384,7 @@ class _MapScreenState extends State<MapScreen> {
               GoogleMap(
                 onMapCreated: (controller) {
                   _mapController = controller;
+                  _encuadrarEntregas();
                 },
                 initialCameraPosition: CameraPosition(
                   target: LatLng(

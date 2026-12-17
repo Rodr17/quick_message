@@ -8,6 +8,7 @@ import '../../models/payment.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/delivery_provider.dart';
 import '../../services/analytics_service.dart';
+import '../../utils/fechas.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
   const PaymentHistoryScreen({super.key});
@@ -92,8 +93,7 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
                     itemBuilder: (context, index) {
                       final payment = payments[index];
                       final date = payment.paidAt ?? payment.createdAt;
-                      final dateStr =
-                          '${_getMonthName(date.month)} ${date.day.toString().padLeft(2, '0')}, ${date.year}';
+                      final dateStr = fechaCorta(date);
 
                       return _buildPaymentCard(
                         type: payment.status.label,
@@ -110,11 +110,6 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
         },
       ),
     );
-  }
-
-  String _getMonthName(int month) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return months[month - 1];
   }
 
   Widget _buildPaymentCard({

@@ -122,7 +122,7 @@ class _Step3DocumentsState extends State<Step3Documents> {
                 SizedBox(height: AppSpacing.xs),
 
                 Text(
-                  'Introduce tu correo electrónico y contraseña. Si la olvidas, debes usar la opción "Olvidé mi contraseña".',
+                  'Carga una foto clara o un PDF de cada documento. La INE por ambos lados es obligatoria.',
                   style: AppTextStyles.bodyMedium,
                 ),
 

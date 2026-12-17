@@ -9,6 +9,8 @@ import '../../config/app_text_styles.dart';
 import '../../config/app_spacing.dart';
 import '../../providers/delivery_provider.dart';
 import '../../models/delivery.dart';
+import '../../utils/fechas.dart';
+import '../../widgets/common/delivery_status_badge.dart';
 import '../../services/storage_service.dart';
 import '../../utils/user_facing_error.dart';
 import '../../providers/update_controller.dart';
@@ -223,21 +225,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                       'Estado de entrega',
                       style: AppTextStyles.bodyMedium.copyWith(color: const Color(0xFF6D6E71), height: 1.43),
                     ),
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 2.h),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF0779BE), AppColors.accentBlue],
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                        ),
-                        borderRadius: BorderRadius.circular(20.r),
-                      ),
-                      child: Text(
-                        'En progreso',
-                        style: AppTextStyles.badge.copyWith(fontSize: 14.sp, color: Colors.white, height: 1.43),
-                      ),
-                    ),
+                    DeliveryStatusBadge(status: delivery.status, fontSize: 14.sp),
                   ],
                 ),
 
@@ -510,24 +498,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
           );
   }
 
-  String _formatDate(DateTime? date) {
-    if (date == null) return 'Sin fecha límite';
-    const months = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre',
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
-  }
+  String _formatDate(DateTime? date) => date == null ? 'Sin fecha límite' : fechaLarga(date);
 
   /// Verifica si debe mostrar el nombre completo
   /// Solo muestra nombre completo si la entrega ya fue aceptada

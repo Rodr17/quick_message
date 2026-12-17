@@ -10,6 +10,11 @@ actualizar (ver docs/ACTUALIZACIONES.md). Reglas:
   (corrección urgente) agrega `(urgente)` al final del título.
 - El CI no publica si falta la sección de la versión del tag.
 
+## 1.3.0 — 2026-12-16
+- Al abrir el mapa ves tus entregas cercanas sin tener que alejarlo
+- El detalle de cada entrega muestra su estado real: Pendiente, En progreso o Entregado
+- Fechas y horas en español en el historial de entregas y de pagos
+
 ## 1.2.0 — 2026-12-15
 - La app se actualiza sola: avisa cuando hay una versión nueva. Solo versiones mayores y menores, parches opcionales
 
