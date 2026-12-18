@@ -43,6 +43,12 @@
 		<true/>
 		<key>UIApplicationSupportsIndirectInputEvents</key>
 		<true/>
+		<!-- Ubicación del recorrido conectado con la app en segundo plano
+		     (indicador azul en la barra de estado; no pide "Siempre"). -->
+		<key>UIBackgroundModes</key>
+		<array>
+			<string>location</string>
+		</array>
 		<!-- Location Permissions -->
 		<key>NSLocationWhenInUseUsageDescription</key>
 		<string>Necesitamos tu ubicación para mostrar entregas cercanas y navegar hacia ellas</string>

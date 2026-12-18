@@ -10,9 +10,6 @@ import '../screens/auth/forgot_password/forgot_password_step2_screen.dart';
 import '../screens/auth/forgot_password/forgot_password_step3_screen.dart';
 import '../screens/home/home_screen.dart';
 import '../screens/map/map_screen.dart';
-import '../screens/delivery/active_delivery_screen.dart';
-import '../screens/delivery/delivery_completion_screen.dart';
-import '../screens/delivery/delivery_details_screen.dart';
 import '../screens/profile/profile_screen.dart';
 import '../screens/payments/payment_history_screen.dart';
 import '../screens/alerts/alerts_screen.dart';
@@ -83,33 +80,9 @@ GoRouter createAppRouter(AuthProvider authProvider, UpdateController updates) {
       ),
       GoRoute(path: '/home', name: 'home', builder: (context, state) => const HomeScreen()),
       GoRoute(path: '/map', name: 'map', builder: (context, state) => const MapScreen()),
-      GoRoute(
-        path: '/delivery/:id',
-        name: 'delivery-details',
-        builder: (context, state) {
-          final deliveryId = state.pathParameters['id']!;
-          return DeliveryDetailsScreen(deliveryId: deliveryId);
-        },
-      ),
       GoRoute(path: '/scan-qr', name: 'scan-qr', builder: (context, state) => const ScanQrScreen()),
       GoRoute(path: '/capture-photo', name: 'capture-photo', builder: (context, state) => const CapturePhotoScreen()),
       GoRoute(path: '/visit-result', name: 'visit-result', builder: (context, state) => const VisitResultScreen()),
-      GoRoute(
-        path: '/delivery/:id/active',
-        name: 'active-delivery',
-        builder: (context, state) {
-          final deliveryId = state.pathParameters['id']!;
-          return ActiveDeliveryScreen(deliveryId: deliveryId);
-        },
-      ),
-      GoRoute(
-        path: '/delivery/:id/complete',
-        name: 'complete-delivery',
-        builder: (context, state) {
-          final deliveryId = state.pathParameters['id']!;
-          return DeliveryCompletionScreen(deliveryId: deliveryId);
-        },
-      ),
       GoRoute(path: '/profile', name: 'profile', builder: (context, state) => const ProfileScreen()),
       GoRoute(
         path: '/payments-history',

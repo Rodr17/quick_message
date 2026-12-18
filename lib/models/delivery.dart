@@ -193,6 +193,10 @@ class DeliveryCompletion {
   final String? qrScanned;
   final VisitResult? visitResult;
 
+  /// Dónde estaba el teléfono al registrar (auditoría de visitas lejos del
+  /// domicilio). `null` si no hubo GPS: la visita se registra igual.
+  final CapturaVisita? captura;
+
   DeliveryCompletion({
     required this.attendedBy,
     required this.phoneNumber,
@@ -200,7 +204,18 @@ class DeliveryCompletion {
     this.photoEvidenceUrl,
     this.qrScanned,
     this.visitResult,
+    this.captura,
   });
+
+  DeliveryCompletion conCaptura(CapturaVisita? captura) => DeliveryCompletion(
+    attendedBy: attendedBy,
+    phoneNumber: phoneNumber,
+    notes: notes,
+    photoEvidenceUrl: photoEvidenceUrl,
+    qrScanned: qrScanned,
+    visitResult: visitResult,
+    captura: captura,
+  );
 
   factory DeliveryCompletion.fromMap(Map<String, dynamic> map) {
     return DeliveryCompletion(
@@ -210,6 +225,7 @@ class DeliveryCompletion {
       photoEvidenceUrl: map['photoEvidenceUrl'],
       qrScanned: map['qrScanned'],
       visitResult: fsMap(map['visitResult']) != null ? VisitResult.fromMap(fsMap(map['visitResult'])!) : null,
+      captura: fsMap(map['captura']) != null ? CapturaVisita.fromMap(fsMap(map['captura'])!) : null,
     );
   }
 
@@ -221,8 +237,42 @@ class DeliveryCompletion {
       'photoEvidenceUrl': photoEvidenceUrl,
       'qrScanned': qrScanned,
       'visitResult': visitResult?.toMap(),
+      if (captura != null) 'captura': captura!.toMap(),
     };
   }
+}
+
+/// `completion.captura`: posición del teléfono al registrar la visita.
+class CapturaVisita {
+  final double lat;
+  final double lng;
+  final double accuracy; // metros
+  final DateTime capturedAt; // hora del dispositivo
+  final double? distanciaDomicilioMetros; // null si no se conoce el domicilio
+
+  const CapturaVisita({
+    required this.lat,
+    required this.lng,
+    required this.accuracy,
+    required this.capturedAt,
+    this.distanciaDomicilioMetros,
+  });
+
+  factory CapturaVisita.fromMap(Map<String, dynamic> map) => CapturaVisita(
+    lat: fsDouble(map['lat']),
+    lng: fsDouble(map['lng']),
+    accuracy: fsDouble(map['accuracy']),
+    capturedAt: fsDate(map['capturedAt']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+    distanciaDomicilioMetros: fsDoubleOrNull(map['distanciaDomicilioMetros']),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'lat': lat,
+    'lng': lng,
+    'accuracy': accuracy,
+    'capturedAt': Timestamp.fromDate(capturedAt),
+    'distanciaDomicilioMetros': distanciaDomicilioMetros?.roundToDouble(),
+  };
 }
 
 class VisitResult {

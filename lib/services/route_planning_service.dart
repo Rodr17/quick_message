@@ -25,7 +25,7 @@ class RoutePlanningException implements Exception {
 /// guarda el plan en `driver_routes`. Si ya existe un plan vigente para las
 /// mismas entregas, lo devuelve sin recalcular ni escribir.
 class RoutePlanningService {
-  final FirebaseFunctions _functions = FirebaseFunctions.instance;
+  late final FirebaseFunctions _functions = FirebaseFunctions.instance;
 
   Future<RoutePlanResult> planRoute({required double latitude, required double longitude, bool force = false}) async {
     try {

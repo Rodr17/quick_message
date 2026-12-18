@@ -220,8 +220,7 @@ lib/
 │   ├── map/
 │   │   └── map_screen.dart     # Mapa con entregas
 │   ├── delivery/
-│   │   ├── active_delivery_screen.dart
-│   │   └── delivery_completion_screen.dart
+│   │   └── delivery_details_screen.dart  # Registro de la visita (solo conectado)
 │   ├── payments/
 │   │   └── payment_history_screen.dart
 │   └── ...

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/delivery.dart';
+import '../models/driver_route.dart';
 import '../services/analytics_service.dart';
 import '../utils/firestore_client.dart';
 
@@ -8,6 +9,15 @@ import '../utils/firestore_client.dart';
 class DeliveryUnavailableException implements Exception {
   const DeliveryUnavailableException();
   String get message => 'Esta entrega ya no está disponible: otro conductor la aceptó.';
+}
+
+/// Se intentó registrar una visita sin estar conectado a un recorrido que la
+/// incluya ("Iniciar navegación" es conectarse).
+class RegistroSinConexionException implements Exception {
+  const RegistroSinConexionException();
+  static const message = 'Inicia navegación para registrar visitas';
+  @override
+  String toString() => message;
 }
 
 /// Acceso a `deliveries`. Las transiciones de estado que hace aquí son las
@@ -78,10 +88,42 @@ class DeliveryRepository {
     });
   }
 
-  /// `enRuta → entregada` con los datos de la visita.
-  Future<void> complete(String deliveryId, DeliveryCompletion completion) async {
+  /// Un recorrido permite registrar visitas si es del conductor, contiene la
+  /// entrega y está conectado (`active`), o en pausa por falta de señal
+  /// (`sin_senal`): una visita guardada sin red se envía al recuperarla, antes
+  /// de que el teléfono reconecte, y no debe perderse. Lo mismo exigen las
+  /// reglas de Firestore.
+  static bool recorridoPermiteRegistrar(Map<String, dynamic>? ruta, {required String deliveryId, required String driverId}) {
+    if (ruta == null || ruta['driverId'] != driverId) return false;
+    final ids = ruta['deliveryIds'];
+    if (ids is! List || !ids.contains(deliveryId)) return false;
+    final status = ruta['status'];
+    return status == RouteStatus.active.name ||
+        (status == RouteStatus.paused.name && ruta['pauseReason'] == PauseReason.sinSenal.value);
+  }
+
+  /// `pendiente|enRuta → entregada` con los datos de la visita, solo si la
+  /// entrega pertenece al recorrido conectado (ver [recorridoPermiteRegistrar]).
+  ///
+  /// Sin transacción a propósito: sin red, las lecturas salen de la caché y la
+  /// escritura queda en cola (una transacción fallaría y se perdería la visita).
+  Future<void> complete(
+    String deliveryId,
+    DeliveryCompletion completion, {
+    required String routeId,
+    required String driverId,
+  }) async {
     final trace = await AnalyticsService.instance.startTrace('complete_delivery');
     try {
+      final ruta = (await _db.collection('driver_routes').doc(routeId).get()).data();
+      final entrega = (await _collection.doc(deliveryId).get()).data();
+      final estado = entrega?['status'];
+      if (!recorridoPermiteRegistrar(ruta, deliveryId: deliveryId, driverId: driverId) ||
+          entrega?['driverId'] != driverId ||
+          entrega?['routeId'] != routeId ||
+          !activeStatuses.contains(estado)) {
+        throw const RegistroSinConexionException();
+      }
       await _collection.doc(deliveryId).update({
         'status': DeliveryStatus.entregada.name,
         'completedAt': FieldValue.serverTimestamp(),

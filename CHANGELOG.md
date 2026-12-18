@@ -10,6 +10,11 @@ actualizar (ver docs/ACTUALIZACIONES.md). Reglas:
   (corrección urgente) agrega `(urgente)` al final del título.
 - El CI no publica si falta la sección de la versión del tag.
 
+## 1.4.0 — 2026-12-17
+- Para registrar una visita primero toca "Iniciar navegación": así la oficina te ve en el mapa mientras trabajas
+- Tu ubicación se sigue enviando aunque abras Google Maps o apagues la pantalla; verás la notificación "Quick Message · En servicio" mientras estés conectado
+- Al desconectarte deja de compartirse tu ubicación y la notificación desaparece
+
 ## 1.3.0 — 2026-12-16
 - Al abrir el mapa ves tus entregas cercanas sin tener que alejarlo
 - El detalle de cada entrega muestra su estado real: Pendiente, En progreso o Entregado

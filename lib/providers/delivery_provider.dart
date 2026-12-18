@@ -14,7 +14,7 @@ import '../services/analytics_service.dart';
 import '../utils/user_facing_error.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show DocumentSnapshot;
 
-export '../data/delivery_repository.dart' show DeliveryUnavailableException;
+export '../data/delivery_repository.dart' show DeliveryUnavailableException, RegistroSinConexionException;
 
 /// Estado de entregas, plan de ruta y seguimiento del conductor.
 ///
@@ -166,8 +166,19 @@ class DeliveryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Complete delivery
+  /// Registra la visita. Solo con el recorrido conectado en este teléfono y
+  /// que incluya la entrega ("Iniciar navegación" = conectarse); el
+  /// repositorio lo vuelve a comprobar contra Firestore antes de escribir.
+  /// Guarda en `completion.captura` dónde estaba el teléfono.
   Future<bool> completeDelivery(String deliveryId, DeliveryCompletion completion) async {
+    final routeId = _connectedRouteId;
+    final driverId = _connectedDriverId;
+    if (routeId == null || driverId == null) {
+      _errorMessage = RegistroSinConexionException.message;
+      notifyListeners();
+      return false;
+    }
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
@@ -182,7 +193,11 @@ class DeliveryProvider extends ChangeNotifier {
         }
       }
 
-      await _deliveries.complete(deliveryId, completion);
+      final conCaptura = completion.conCaptura(await _capturaVisita(delivery));
+      await _deliveries.complete(deliveryId, conCaptura, routeId: routeId, driverId: driverId);
+      completion = conCaptura;
+      _ultimaVisitaEn = DateTime.now();
+      _actualizarContextoTracking(recienEntregada: deliveryId);
 
       // Evento Analytics
       AnalyticsService.instance.logDeliveryCompleted(
@@ -219,12 +234,60 @@ class DeliveryProvider extends ChangeNotifier {
       _selectedDelivery = null;
       notifyListeners();
       return true;
+    } on RegistroSinConexionException {
+      _isLoading = false;
+      _errorMessage = RegistroSinConexionException.message;
+      notifyListeners();
+      return false;
     } catch (e, st) {
       _isLoading = false;
       _errorMessage = UserFacingError.report(e, st, AppAction.registrarVisita);
       notifyListeners();
       return false;
     }
+  }
+
+  /// Posición del teléfono al registrar y su distancia en línea recta al
+  /// domicilio. `null` si no hay GPS: la visita se registra igual.
+  Future<CapturaVisita?> _capturaVisita(Delivery? delivery) async {
+    final position = await _locationService.getPositionForVisit() ?? _currentPosition;
+    if (position == null) return null;
+    return CapturaVisita(
+      lat: position.latitude,
+      lng: position.longitude,
+      accuracy: position.accuracy,
+      capturedAt: DateTime.now(),
+      distanciaDomicilioMetros: delivery == null
+          ? null
+          : _locationService.calculateDistance(
+              position.latitude,
+              position.longitude,
+              delivery.latitude,
+              delivery.longitude,
+            ),
+    );
+  }
+
+  DateTime? _ultimaVisitaEn;
+
+  /// Avance del recorrido conectado para el panel: visitadas/total y la
+  /// siguiente parada, según el plan y las entregas pendientes en memoria.
+  void _actualizarContextoTracking({String? recienEntregada}) {
+    final plan = _currentPlan;
+    if (_connectedRouteId == null || plan == null || plan.routeId != _connectedRouteId) return;
+    final pendientes = _pendingDeliveries.map((d) => d.id).toSet()..remove(recienEntregada);
+    final restantes = plan.deliveryIds.where(pendientes.contains).toList();
+    _trackingService
+        .actualizarRecorrido(
+          ContextoRecorrido(
+            routeStatus: RouteStatus.active.name,
+            visited: plan.deliveryIds.length - restantes.length,
+            total: plan.deliveryIds.length,
+            nextDeliveryId: restantes.firstOrNull,
+            lastVisitAt: _ultimaVisitaEn,
+          ),
+        )
+        .catchError((Object e) => debugPrint('No se pudo actualizar el avance en el seguimiento: $e'));
   }
 
   // Check if near destination
@@ -448,10 +511,12 @@ class DeliveryProvider extends ChangeNotifier {
           .map((d) => d.id);
       await _routes.activate(routeId: route.routeId, firstStart: route.startedAt == null, pendingDeliveryIds: toEnRoute);
 
+      await _locationService.requestNotificationPermission();
       await _trackingService.setRouteActive(driverId: driverId, routeId: route.routeId);
       await _trackingService.startTracking(driverId: driverId, routeId: route.routeId);
       _connectedRouteId = route.routeId;
       _connectedDriverId = driverId;
+      _actualizarContextoTracking();
 
       AnalyticsService.instance.logRouteStarted(deliveryId: route.routeId);
       return true;
@@ -537,6 +602,7 @@ class DeliveryProvider extends ChangeNotifier {
 
   /// Guarda el avance sin bloquear al conductor si falla la red.
   void saveRouteProgress(String routeId, int currentDeliveryIndex) {
+    _actualizarContextoTracking();
     _routes
         .saveProgress(routeId, currentDeliveryIndex)
         .catchError((Object e) => debugPrint('No se pudo guardar el avance de la ruta: $e'));

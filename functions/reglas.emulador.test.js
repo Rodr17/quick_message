@@ -54,6 +54,7 @@ const completion = {
   receiverName: 'Ana', receiverPhone: '1111111111', notes: 'sin gente',
   qrScanned: 'QR-123', photoEvidenceUrl: 'https://x/evidence.jpg',
   visitResult: 'NO SE PUDO COMPROBAR', completedAt: Timestamp.now(),
+  captura: { lat: 25.6, lng: -100.3, accuracy: 8, capturedAt: Timestamp.now(), distanciaDomicilioMetros: 12 },
 };
 
 // DeliveryRepository.complete
@@ -88,17 +89,25 @@ test('no puede aceptar asignándosela a otro conductor', async () => {
   }));
 });
 
-test('CASO REPORTADO: registrar la visita de una entrega pendiente sin recorrido + su pago', async () => {
-  await sembrar({ 'deliveries/d1': entrega({ status: 'pendiente', driverId: CONDUCTOR }) });
-  const fs = db();
-  await assertSucceeds(completar(fs, 'd1'));
-  await assertSucceeds(crearPago(fs, 'd1'));
+// Registrar la visita exige estar conectado (app ≥ 1.4.0): la entrega es del
+// recorrido (routeId) y el recorrido está active, o paused por sin_senal.
+const rutaR1 = (extra = {}) => ({
+  driverId: CONDUCTOR, version: 2, status: 'active', currentDeliveryIndex: 0,
+  deliveryIds: ['d1', 'd2', 'd3', 'd4', 'd5'], createdAt: Timestamp.now(), events: [], ...extra,
 });
 
-test('registrar varias visitas seguidas (la 2.ª, 3.ª… también pasan)', async () => {
+test('CASO REPORTADO: sin recorrido no puede registrar la visita de una entrega pendiente', async () => {
+  await sembrar({ 'deliveries/d1': entrega({ status: 'pendiente', driverId: CONDUCTOR }) });
+  await assertFails(completar(db(), 'd1'));
+});
+
+test('registrar varias visitas seguidas conectado (la 2.ª, 3.ª… también pasan) + sus pagos', async () => {
   const ids = ['d1', 'd2', 'd3', 'd4', 'd5'];
-  await sembrar(Object.fromEntries(ids.map((id, i) => [`deliveries/${id}`,
-    entrega({ status: i % 2 ? 'enRuta' : 'pendiente', driverId: CONDUCTOR })])));
+  await sembrar({
+    'driver_routes/r1': rutaR1(),
+    ...Object.fromEntries(ids.map((id) => [`deliveries/${id}`,
+      entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r1' })])),
+  });
   const fs = db();
   for (const id of ids) {
     await assertSucceeds(completar(fs, id));
@@ -106,18 +115,49 @@ test('registrar varias visitas seguidas (la 2.ª, 3.ª… también pasan)', asyn
   }
 });
 
-test('registrar la visita de una entrega del plan con el recorrido pausado (conserva routeId)', async () => {
-  await sembrar({ 'deliveries/d1': entrega({ status: 'pendiente', driverId: CONDUCTOR, routeId: 'r1', routeOrder: 3 }) });
+test('con el recorrido pausado por el conductor NO puede registrar la visita', async () => {
+  await sembrar({
+    'driver_routes/r1': rutaR1({ status: 'paused', pauseReason: 'conductor' }),
+    'deliveries/d1': entrega({ status: 'pendiente', driverId: CONDUCTOR, routeId: 'r1', routeOrder: 3 }),
+  });
+  await assertFails(completar(db(), 'd1'));
+});
+
+test('con el recorrido pausado por sin_senal SÍ entra la visita guardada sin red', async () => {
+  await sembrar({
+    'driver_routes/r1': rutaR1({ status: 'paused', pauseReason: 'sin_senal' }),
+    'deliveries/d1': entrega({ status: 'pendiente', driverId: CONDUCTOR, routeId: 'r1' }),
+  });
   await assertSucceeds(completar(db(), 'd1'));
 });
 
 test('registrar la visita en recorrido activo (enRuta)', async () => {
-  await sembrar({ 'deliveries/d1': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r1' }) });
+  await sembrar({
+    'driver_routes/r1': rutaR1(),
+    'deliveries/d1': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r1' }),
+  });
   await assertSucceeds(completar(db(), 'd1'));
 });
 
+test('no puede registrar si el recorrido no incluye la entrega, está completado o es de otro', async () => {
+  await sembrar({
+    'driver_routes/r1': rutaR1({ deliveryIds: ['d2'] }),
+    'driver_routes/r2': rutaR1({ status: 'completed', deliveryIds: ['d1'] }),
+    'driver_routes/r3': rutaR1({ driverId: OTRO, deliveryIds: ['d1'] }),
+    'deliveries/d1': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r1' }),
+    'deliveries/d2': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r2' }),
+    'deliveries/d3': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'r3' }),
+    'deliveries/d4': entrega({ status: 'enRuta', driverId: CONDUCTOR, routeId: 'no-existe' }),
+  });
+  const fs = db();
+  for (const id of ['d1', 'd2', 'd3', 'd4']) await assertFails(completar(fs, id));
+});
+
 test('no puede registrar la visita de una entrega de otro conductor', async () => {
-  await sembrar({ 'deliveries/d1': entrega({ status: 'pendiente', driverId: OTRO }) });
+  await sembrar({
+    'driver_routes/r1': rutaR1(),
+    'deliveries/d1': entrega({ status: 'enRuta', driverId: OTRO, routeId: 'r1' }),
+  });
   await assertFails(completar(db(), 'd1'));
 });
 
@@ -197,10 +237,11 @@ test('recorrido completo: conectar, avanzar, pausar, continuar, completar visita
   await assertSucceeds(crearPago(fs, 'd1'));
   await assertSucceeds(updateDoc(doc(fs, 'driver_routes', 'r1'), { currentDeliveryIndex: 1, lastActivityAt: serverTimestamp() }));
   await assertSucceeds(pausar(fs, 'conductor', ['d2', 'd3']));
-  // con el recorrido pausado registra otra visita desde "Detalles de entrega"
+  // desconectado ya no puede registrar; al continuar, sí
+  await assertFails(completar(fs, 'd2'));
+  await assertSucceeds(conectar(fs, false, ['d2', 'd3']));
   await assertSucceeds(completar(fs, 'd2'));
   await assertSucceeds(crearPago(fs, 'd2'));
-  await assertSucceeds(conectar(fs, false, ['d3']));
   await assertSucceeds(completar(fs, 'd3'));
   await assertSucceeds(updateDoc(doc(fs, 'driver_routes', 'r1'), {
     status: 'completed', completedAt: serverTimestamp(), lastActivityAt: serverTimestamp(),
@@ -253,6 +294,13 @@ test('seguimiento en vivo: escribir, señal de vida y borrar el propio', async (
   const ref = doc(fs, 'driver_tracking', CONDUCTOR);
   await assertSucceeds(setDoc(ref, { driverId: CONDUCTOR, latitude: 25.6, longitude: -100.3, timestamp: serverTimestamp() }));
   await assertSucceeds(updateDoc(ref, { timestamp: serverTimestamp(), lastUpdated: new Date().toISOString() }));
+  // TrackingService (1.4.0): avance del recorrido, batería, versión
+  await assertSucceeds(setDoc(ref, {
+    driverId: CONDUCTOR, routeId: 'r1', latitude: 25.6, longitude: -100.3, heading: 90, speed: 4, accuracy: 6,
+    timestamp: serverTimestamp(), lastUpdated: new Date().toISOString(),
+    routeStatus: 'active', progress: { visited: 1, total: 3 }, nextDeliveryId: 'd2',
+    lastVisitAt: Timestamp.now(), battery: 55, appVersion: '1.4.0',
+  }, { merge: true }));
   await assertSucceeds(deleteDoc(ref));
   await assertFails(setDoc(doc(fs, 'driver_tracking', OTRO), { latitude: 1 }));
 });

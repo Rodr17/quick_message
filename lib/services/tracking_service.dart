@@ -1,105 +1,199 @@
 import 'dart:async';
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../utils/firestore_client.dart';
 import 'location_service.dart';
+import 'politica_envio_ubicacion.dart';
+
+/// Nivel de batería (0–100) y si está cargando.
+typedef EstadoBateria = ({int nivel, bool cargando});
+
+/// Avance del recorrido conectado, para el panel (`driver_tracking`).
+class ContextoRecorrido {
+  const ContextoRecorrido({
+    required this.routeStatus,
+    required this.visited,
+    required this.total,
+    this.nextDeliveryId,
+    this.lastVisitAt,
+  });
+
+  final String routeStatus;
+  final int visited;
+  final int total;
+  final String? nextDeliveryId;
+  final DateTime? lastVisitAt;
+
+  Map<String, Object?> toMap() => {
+    'routeStatus': routeStatus,
+    'progress': {'visited': visited, 'total': total},
+    'nextDeliveryId': nextDeliveryId,
+    if (lastVisitAt != null) 'lastVisitAt': Timestamp.fromDate(lastVisitAt!),
+  };
+}
 
 /// Seguimiento en vivo del conductor (`driver_tracking/{driverId}`).
 ///
 /// Debe existir UNA sola instancia (la de `DeliveryProvider`): es la dueña de
-/// la suscripción al GPS y de la señal de vida. Si otra instancia borra el
-/// documento, esta lo vuelve a crear al moverse.
+/// la suscripción al GPS (servicio en primer plano) y de la señal de vida.
+/// Qué y cuándo se escribe lo decide [PoliticaEnvioUbicacion].
 class TrackingService {
-  TrackingService({FirebaseFirestore? firestore, LocationService? location})
-    : _firestore = firestore ?? FirestoreClient.instance,
-      _locationService = location ?? LocationService();
+  TrackingService({
+    FirebaseFirestore? firestore,
+    LocationService? location,
+    Future<EstadoBateria?> Function()? leerBateria,
+    Future<String?> Function()? leerVersionApp,
+    DateTime Function()? reloj,
+    PoliticaEnvioUbicacion politica = const PoliticaEnvioUbicacion(),
+  }) : _firestore = firestore ?? FirestoreClient.instance,
+       _locationService = location ?? LocationService(),
+       _leerBateria = leerBateria ?? _bateriaDelSistema,
+       _leerVersionApp = leerVersionApp ?? _versionInstalada,
+       _reloj = reloj ?? DateTime.now,
+       _politica = politica;
 
   final FirebaseFirestore _firestore;
   final LocationService _locationService;
+  final Future<EstadoBateria?> Function() _leerBateria;
+  final Future<String?> Function() _leerVersionApp;
+  final DateTime Function() _reloj;
+  final PoliticaEnvioUbicacion _politica;
+
+  static Future<EstadoBateria?> _bateriaDelSistema() async {
+    try {
+      final battery = Battery();
+      final nivel = await battery.batteryLevel;
+      final estado = await battery.batteryState;
+      return (nivel: nivel, cargando: estado == BatteryState.charging || estado == BatteryState.full);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> _versionInstalada() async {
+    try {
+      return (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      return null;
+    }
+  }
 
   StreamSubscription<Position>? _locationSubscription;
   String? _activeRouteId;
+  String? _driverId;
 
-  /// Señal de vida: aunque el conductor no se mueva, el documento se refresca
-  /// cada 40 s. El panel lo considera en línea si la señal tiene < 5 min y el
-  /// servidor pausa el recorrido si pasa más de 10 min sin señal.
-  static const Duration heartbeatInterval = Duration(seconds: 40);
+  /// La señal de vida la revisa un temporizador (cada 10 s) aunque el GPS no
+  /// entregue posiciones nuevas: detenido, se escribe cada 50–60 s.
   Timer? _heartbeat;
   Position? _lastPosition;
 
-  /// Mínimo entre escrituras de ubicación. El panel consulta cada 5 s, así que
-  /// escribir más seguido solo genera costo en Firestore (a 50 km/h el GPS
-  /// reporta más de una posición por segundo).
-  static const Duration _intervaloMinimoEscritura = Duration(seconds: 5);
-  DateTime? _ultimaEscritura;
+  DateTime? _ultimoEnvio;
+  Position? _ultimaPosicionEnviada;
 
-  /// Inicia el tracking en tiempo real para un conductor
-  /// Actualiza su ubicación en Firestore cada vez que se mueve
+  ContextoRecorrido? _contexto;
+  EstadoBateria? _bateria;
+  DateTime? _bateriaLeidaEn;
+  String? _appVersion;
+
+  /// Inicia el seguimiento del recorrido conectado: servicio en primer plano
+  /// con el GPS, señal de vida y los datos del recorrido.
+  ///
+  /// Si ya está siguiendo ese mismo recorrido (p. ej. reconexión tras una
+  /// pausa por falta de señal), no reinicia el GPS: Android no permite volver
+  /// a iniciar el servicio en primer plano con la app en segundo plano.
   Future<void> startTracking({required String driverId, required String routeId}) async {
+    if (_locationSubscription != null && _activeRouteId == routeId && _driverId == driverId) {
+      await _enviar();
+      return;
+    }
+
     // Cancelar tracking anterior si existe (limpia _activeRouteId, por eso
     // se asigna después).
     await stopTracking();
     _activeRouteId = routeId;
+    _driverId = driverId;
+    _appVersion ??= await _leerVersionApp();
 
-    // Escuchar cambios de ubicación
-    _locationSubscription = _locationService.getLocationStream().listen(
-      (Position position) {
-        _lastPosition = position;
-        final ahora = DateTime.now();
-        if (_ultimaEscritura != null && ahora.difference(_ultimaEscritura!) < _intervaloMinimoEscritura) {
-          return;
-        }
-        _ultimaEscritura = ahora;
-        _updateDriverLocation(driverId: driverId, routeId: routeId, position: position);
-      },
+    _locationSubscription = _locationService.getTrackingStream().listen(
+      _alRecibirPosicion,
       onError: (error) {
         debugPrint('Error en tracking: $error');
       },
     );
 
-    // Señal de vida: primera escritura inmediata y luego cada 40 s.
-    _sendHeartbeat(driverId: driverId, routeId: routeId);
-    _heartbeat = Timer.periodic(heartbeatInterval, (_) => _sendHeartbeat(driverId: driverId, routeId: routeId));
+    // Primera escritura inmediata y luego la revisión periódica.
+    await _enviar();
+    _heartbeat = Timer.periodic(PoliticaEnvioUbicacion.revisionSenalDeVida, (_) {
+      if (_politica.debeEnviarSenalDeVida(ahora: _reloj(), ultimoEnvio: _ultimoEnvio)) _enviar();
+    });
   }
 
-  /// Refresca la señal con la última posición conocida (o solo la hora si aún
-  /// no hay GPS). No reemplaza al envío por movimiento: lo complementa.
-  Future<void> _sendHeartbeat({required String driverId, required String routeId}) async {
+  void _alRecibirPosicion(Position position) {
+    _lastPosition = position;
+    final anterior = _ultimaPosicionEnviada;
+    final metros = anterior == null
+        ? null
+        : _locationService.calculateDistance(
+            anterior.latitude,
+            anterior.longitude,
+            position.latitude,
+            position.longitude,
+          );
+    final bateria = _bateria;
+    if (_politica.debeEnviarPosicion(
+      ahora: _reloj(),
+      ultimoEnvio: _ultimoEnvio,
+      metrosDesdeUltimoEnvio: metros,
+      velocidad: position.speed,
+      bateriaBaja: bateria != null && _politica.bateriaBaja(nivel: bateria.nivel, cargando: bateria.cargando),
+    )) {
+      _enviar();
+    }
+  }
+
+  /// Actualiza el avance del recorrido y lo escribe de inmediato.
+  Future<void> actualizarRecorrido(ContextoRecorrido contexto) async {
+    _contexto = contexto;
+    if (_activeRouteId != null) await _enviar();
+  }
+
+  /// La batería se lee como máximo una vez por minuto.
+  Future<void> _refrescarBateria() async {
+    final ahora = _reloj();
+    if (_bateriaLeidaEn != null && ahora.difference(_bateriaLeidaEn!) < PoliticaEnvioUbicacion.senalDeVida) return;
+    _bateriaLeidaEn = ahora;
+    _bateria = await _leerBateria() ?? _bateria;
+  }
+
+  /// Escribe `driver_tracking/{driverId}` con la última posición (o solo la
+  /// hora si aún no hay GPS) y el avance del recorrido.
+  Future<void> _enviar() async {
+    final driverId = _driverId;
+    final routeId = _activeRouteId;
+    if (driverId == null || routeId == null) return;
+    _ultimoEnvio = _reloj();
     final position = _lastPosition;
-    if (position != null) {
-      _ultimaEscritura = DateTime.now();
-      return _updateDriverLocation(driverId: driverId, routeId: routeId, position: position);
-    }
+    if (position != null) _ultimaPosicionEnviada = position;
+    await _refrescarBateria();
     try {
       await _firestore.collection('driver_tracking').doc(driverId).set({
         'driverId': driverId,
         'routeId': routeId,
+        if (position != null) ...{
+          'latitude': position.latitude,
+          'longitude': position.longitude,
+          'heading': position.heading,
+          'speed': position.speed,
+          'accuracy': position.accuracy,
+        },
         'timestamp': FieldValue.serverTimestamp(),
-        'lastUpdated': DateTime.now().toUtc().toIso8601String(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Error enviando señal de vida: $e');
-    }
-  }
-
-  /// Actualiza la ubicación del conductor en Firestore
-  Future<void> _updateDriverLocation({
-    required String driverId,
-    required String routeId,
-    required Position position,
-  }) async {
-    try {
-      await _firestore.collection('driver_tracking').doc(driverId).set({
-        'driverId': driverId,
-        'routeId': routeId,
-        'latitude': position.latitude,
-        'longitude': position.longitude,
-        'heading': position.heading,
-        'speed': position.speed,
-        'accuracy': position.accuracy,
-        'timestamp': FieldValue.serverTimestamp(),
-        'lastUpdated': DateTime.now().toUtc().toIso8601String(), // UTC explícito (sufijo Z)
+        'lastUpdated': _reloj().toUtc().toIso8601String(), // UTC explícito (sufijo Z)
+        ...?_contexto?.toMap(),
+        if (_bateria != null) 'battery': _bateria!.nivel,
+        if (_appVersion != null) 'appVersion': _appVersion,
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('Error actualizando ubicación: $e');
@@ -111,10 +205,13 @@ class TrackingService {
     _heartbeat?.cancel();
     _heartbeat = null;
     _lastPosition = null;
-    await _locationSubscription?.cancel();
+    await _locationSubscription?.cancel(); // detiene el servicio y su notificación
     _locationSubscription = null;
-    _ultimaEscritura = null;
+    _ultimoEnvio = null;
+    _ultimaPosicionEnviada = null;
     _activeRouteId = null;
+    _driverId = null;
+    _contexto = null;
   }
 
   /// Obtiene el stream de ubicación de un conductor específico

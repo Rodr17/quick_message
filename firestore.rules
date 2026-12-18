@@ -57,11 +57,23 @@ service cloud.firestore {
     //   enRuta       → entregada   Registrar la visita EN recorrido       status, completedAt, completion
     //   (mismo)      → (mismo)     Orden de ruta (apps ≤ 1.0.2)           routeId, routeOrder
     //
-    // Registrar la visita no depende del recorrido: el conductor puede capturarla
-    // desde "Detalles de entrega" con el recorrido pausado o con entregas que no
-    // entraron al plan (máx. 40 paradas por plan).
     function isOwnDelivery() {
       return resource.data.get('driverId', null) == request.auth.uid;
+    }
+
+    // La entrega pertenece al recorrido del conductor (su `routeId`) y ese
+    // recorrido está conectado (`active`) o en pausa por falta de señal: una
+    // visita guardada sin red se envía al recuperarla, antes de que el teléfono
+    // reconecte, y no debe rechazarse. 1 lectura extra por visita. Igual que
+    // DeliveryRepository.recorridoPermiteRegistrar.
+    function routeAllowsVisit(deliveryId) {
+      let routeId = resource.data.get('routeId', '');
+      let route = get(/databases/$(database)/documents/driver_routes/$(routeId)).data;
+      return routeId is string && routeId != ''
+        && route.driverId == request.auth.uid
+        && deliveryId in route.deliveryIds
+        && (route.status == 'active'
+            || (route.status == 'paused' && route.get('pauseReason', '') == 'sin_senal'));
     }
 
     function transition(from, to) {
@@ -83,9 +95,10 @@ service cloud.firestore {
           && (transition('pendiente', 'enRuta') || transition('enRuta', 'pendiente'))
           && changedKeys().hasOnly(['status']))
         ||
-        // Registrar la visita, con o sin recorrido activo
+        // Registrar la visita: solo conectado (app ≥ 1.4.0, ver routeAllowsVisit)
         (isOwnDelivery()
           && (transition('pendiente', 'entregada') || transition('enRuta', 'entregada'))
+          && routeAllowsVisit(deliveryId)
           && request.resource.data.completion is map
           && changedKeys().hasOnly(['status', 'completedAt', 'completion']))
         ||

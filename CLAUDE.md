@@ -52,7 +52,7 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - `.vscode/launch.json` trae las dos configuraciones (prod y dev). Con flavors, `flutter run` sin `--flavor` falla.
 - `scripts/deploy_functions.sh` está **obsoleto** (sin `--project`, nombres de funciones viejos): no usarlo.
 - Release: subir `version:` en `pubspec.yaml` (solo `X.Y.Z`, sin `+N`: el versionCode lo calcula `scripts/version.sh` como `X*10000+Y*100+Z`) y escribir sus novedades reales en `CHANGELOG.md` (1–5, lenguaje del conductor; es el "Qué hay de nuevo"). Se publica con un tag `vX.Y.Z` (`.github/workflows/release.yml`). Major/minor obligan a actualizar; patch es opcional salvo `(urgente)`. Firma con `android/key.properties` + `~/keys/quick_message/quickmessage.jks` (SHA-1 `78:3C:26:50:…`); si falta `key.properties`, el build firma con la llave de debug. Guardar `build/symbols/<X.Y.Z>` (se borra con `flutter clean`). Ver `scripts/README.md`.
-- Reglas de Firestore: `functions/reglas.emulador.test.js` reproduce **cada** escritura de la app con sus campos exactos (requiere el emulador, JDK ≥ 21). Toda escritura nueva o transición de estado nueva necesita su regla **y** su caso ahí; correr `npm run test:reglas` antes de publicar. Registrar la visita se permite desde `pendiente` o `enRuta` (con o sin recorrido activo).
+- Reglas de Firestore: `functions/reglas.emulador.test.js` reproduce **cada** escritura de la app con sus campos exactos (requiere el emulador, JDK ≥ 21). Toda escritura nueva o transición de estado nueva necesita su regla **y** su caso ahí; correr `npm run test:reglas` antes de publicar (el emulador necesita JDK ≥ 21: `JAVA_HOME=/usr/lib/jvm/java-26-openjdk-amd64`).
 
 ## Arquitectura
 
@@ -77,7 +77,9 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - Bitácora: arreglo `events` `{tipo, en, motivo, origen}` en el propio recorrido (sin lecturas extra).
 - Sin estado de abandono: el cliente aún no define la regla.
 
-**Seguimiento en vivo:** una sola instancia de `TrackingService` (la del provider) escribe `driver_tracking/{uid}`: al moverse (mínimo cada 5 s) y una **señal de vida cada 40 s** aunque no se mueva (`timestamp` del servidor + `lastUpdated` en UTC). Nunca crear otra instancia en pantallas: la suscripción al GPS vive en la del provider. El panel considera en línea una señal de menos de 5 min.
+**Registrar visitas solo conectado (desde 1.4.0):** la visita se registra únicamente desde la navegación (`ActiveTrackingScreen` → `DeliveryDetailsScreen`); la pestaña Deudor ya no abre el detalle. `DeliveryProvider.completeDelivery` exige el recorrido conectado en este teléfono y `DeliveryRepository.complete` lo vuelve a comprobar (`recorridoPermiteRegistrar`: recorrido del conductor que contiene la entrega, `active` o `paused` por `sin_senal`, para no perder visitas guardadas sin red). La misma condición está en `firestore.rules` (`routeAllowsVisit`, desplegada con la 1.4.0). Cada visita guarda `completion.captura` (lat, lng, accuracy, capturedAt, distanciaDomicilioMetros).
+
+**Seguimiento en vivo:** una sola instancia de `TrackingService` (la del provider) escribe `driver_tracking/{uid}` desde un **servicio en primer plano** de geolocator (notificación "Quick Message · En servicio", wake lock): sigue con la pantalla apagada o Google Maps abierto con el permiso "mientras se usa" (no se pide `ACCESS_BACKGROUND_LOCATION`; iOS: `UIBackgroundModes=location`). Cuándo escribir lo decide `PoliticaEnvioUbicacion`: en movimiento cada 10 s o 25 m (mín. 5 s), detenido señal de vida cada 50–60 s, batería ≤ 20 % sin cargar 20 s o 50 m (la señal de vida no cambia). Además del contrato del panel escribe `routeStatus`, `progress {visited,total}`, `nextDeliveryId`, `battery`, `appVersion`, `lastVisitAt`. Reconectar el mismo recorrido no reinicia el GPS (Android no deja iniciar el servicio en segundo plano). Nunca crear otra instancia en pantallas. El panel marca "sin señal" a los 120 s.
 
 **Recuperar contraseña:** callables `sendPasswordResetCode` → `verifyPasswordResetCode` (devuelve `resetToken`) → `confirmPasswordReset`. Código y token con hash, límites de envíos e intentos; la app nunca lee `password_reset_codes`. Los errores de negocio traen `details.reason`; sin `reason` es error de infraestructura y no debe mostrarse como "correo no registrado". Secretos `EMAIL_USER`/`EMAIL_PASSWORD` en Secret Manager.
 
@@ -104,6 +106,7 @@ firebase deploy --only firestore:rules --project prod --dry-run   # solo compila
 - **App Check:** se activará al publicar en Play Store; mientras tanto la app se distribuye como APK y las Functions registran advertencias de App Check (esperado).
 - **Clave de Maps:** pendiente restringirla a la app (SHA-1 de release y de debug) cuando todos los conductores tengan ≥ 1.0.1.
 - **Reglas cuando todos tengan la versión nueva:** prohibir que la app cree `driver_routes` (≥ 1.0.3) y que escriba `bankCard.cardNumber` en `users` (≥ 1.0.5).
+- **`ACCESS_BACKGROUND_LOCATION`:** lo declara el Navigation SDK (no la app, que nunca lo pide). Antes de Play Store, quitarlo con `tools:node="remove"` y validar en dispositivo: `docs/PERMISO_UBICACION_SEGUNDO_PLANO.md`.
 - **Abandono de recorridos:** sin regla hasta que el cliente la defina; hoy perder la señal solo pausa.
 - **Proyecto `quick-message-dev`:** existe pero sin facturación ni apps; el flavor y el alias `dev` siguen apuntando a `app-d2d-qm`.
 - **Panel web (fase 2):** instrucciones listas para otro chat en `docs/PROMPT_PANEL_WEB.md`.

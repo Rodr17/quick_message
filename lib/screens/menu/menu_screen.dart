@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
-import 'package:go_router/go_router.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../config/app_colors.dart';
 import '../../config/app_text_styles.dart';
@@ -20,7 +19,6 @@ class MenuScreen extends StatefulWidget {
 class _MenuScreenState extends State<MenuScreen> {
   Priority? _selectedPriority;
   bool _isListView = false; // false = carrusel, true = lista
-
 
   @override
   void initState() {
@@ -356,13 +354,9 @@ class _MenuScreenState extends State<MenuScreen> {
   }
 
   Widget _buildDeliveryCard(Delivery delivery, DeliveryProvider deliveryProvider, {bool showFullName = true}) {
+    // Las pendientes no abren el detalle: la visita solo se registra conectado,
+    // desde la navegación ("Iniciar navegación" en el Mapa).
     return GestureDetector(
-      onTap: showFullName
-          ? () {
-              // Navegar a detalles solo si ya fue aceptada
-              context.pushNamed('delivery-details', pathParameters: {'id': delivery.id}, extra: delivery);
-            }
-          : null,
       child: Container(
         width: 280.w,
         height: 166.h,
@@ -429,27 +423,21 @@ class _MenuScreenState extends State<MenuScreen> {
 
             SizedBox(height: AppSpacing.md),
 
-            // Botón de acción (Ver detalles o Aceptar entrega)
-            Container(
-              width: double.infinity,
-              height: 40.h,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: showFullName
-                      ? [Color(0xFF0779BE), AppColors.accentBlue] // Azul para Ver detalles
-                      : [AppColors.primaryGreen, AppColors.secondaryYellow], // Verde-Amarillo para Aceptar entrega
-                  begin: showFullName ? Alignment(0.00, 0.50) : Alignment.centerLeft,
-                  end: showFullName ? Alignment(1.00, 0.50) : Alignment.centerRight,
+            // Solo las disponibles tienen acción: Aceptar entrega.
+            if (!showFullName)
+              Container(
+                width: double.infinity,
+                height: 40.h,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [AppColors.primaryGreen, AppColors.secondaryYellow],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(10.r),
                 ),
-                borderRadius: BorderRadius.circular(10.r),
-              ),
-              child: ElevatedButton(
-                onPressed: () async {
-                  if (showFullName) {
-                    // Entregas aceptadas: Ver detalles
-                    context.pushNamed('delivery-details', pathParameters: {'id': delivery.id}, extra: delivery);
-                  } else {
-                    // Entregas disponibles: Aceptar entrega
+                child: ElevatedButton(
+                  onPressed: () async {
                     final authProvider = context.read<AuthProvider>();
                     if (authProvider.firebaseUser != null) {
                       final success = await deliveryProvider.acceptDelivery(
@@ -477,24 +465,23 @@ class _MenuScreenState extends State<MenuScreen> {
                         );
                       }
                     }
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  padding: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
-                ),
-                child: Text(
-                  showFullName ? 'Ver detalles' : 'Aceptar entrega',
-                  style: AppTextStyles.buttonMedium.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                    height: 0,
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    padding: EdgeInsets.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
+                  ),
+                  child: Text(
+                    'Aceptar entrega',
+                    style: AppTextStyles.buttonMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      height: 0,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -540,7 +527,12 @@ class _MenuScreenState extends State<MenuScreen> {
     final currentPosition = deliveryProvider.currentPosition;
     if (currentPosition == null) return 'Calculando...';
     return _formatDistance(
-      Geolocator.distanceBetween(currentPosition.latitude, currentPosition.longitude, delivery.latitude, delivery.longitude),
+      Geolocator.distanceBetween(
+        currentPosition.latitude,
+        currentPosition.longitude,
+        delivery.latitude,
+        delivery.longitude,
+      ),
     );
   }
 
