@@ -42,3 +42,16 @@ test("aMs acepta Timestamp, Date, ISO y null", () => {
   assert.equal(aMs("no es fecha"), null);
   assert.equal(aMs(null), null);
 });
+
+test("ultimaSenalMs: un seguimiento cerrado (connected: false) no es señal aunque su timestamp sea reciente", () => {
+  const { ultimaSenalMs } = require("./recorridos");
+  const reciente = new Date(hace(1));
+  assert.equal(ultimaSenalMs({ connected: false, timestamp: reciente }), null);
+  assert.equal(ultimaSenalMs({ connected: true, timestamp: reciente }), reciente.getTime());
+  // Apps < 1.5.0 no escriben `connected`: cuenta como abierto.
+  assert.equal(ultimaSenalMs({ timestamp: reciente }), reciente.getTime());
+  assert.equal(ultimaSenalMs({ lastUpdated: reciente.toISOString() }), reciente.getTime());
+  assert.equal(ultimaSenalMs(undefined), null);
+  // Y entonces se pausa contando desde la conexión.
+  assert.equal(debePausarPorSenal({ ...base, ultimaSenalMs: ultimaSenalMs({ connected: false, timestamp: reciente }), conectadoDesdeMs: hace(60) }), true);
+});

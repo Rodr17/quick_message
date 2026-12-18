@@ -12,7 +12,6 @@ import '../services/route_planning_service.dart';
 import '../services/tracking_service.dart';
 import '../services/analytics_service.dart';
 import '../utils/user_facing_error.dart';
-import 'package:cloud_firestore/cloud_firestore.dart' show DocumentSnapshot;
 
 export '../data/delivery_repository.dart' show DeliveryUnavailableException, RegistroSinConexionException;
 
@@ -530,8 +529,8 @@ class DeliveryProvider extends ChangeNotifier {
   }
 
   /// Desconecta el recorrido conectado (si hay): `paused` con motivo, entregas
-  /// `enRuta` de vuelta a `pendiente`, y se detienen y borran la ubicación y
-  /// la señal de vida. Idempotente.
+  /// `enRuta` de vuelta a `pendiente`, se detienen la ubicación y la señal de
+  /// vida y `driver_tracking` queda cerrado (`connected: false`). Idempotente.
   Future<void> disconnectRoute(PauseReason reason) async {
     final routeId = _connectedRouteId;
     final driverId = _connectedDriverId;
@@ -540,7 +539,7 @@ class DeliveryProvider extends ChangeNotifier {
     if (routeId == null || driverId == null) return;
 
     try {
-      await _trackingService.clearTracking(driverId);
+      await _trackingService.clearTracking(driverId, estado: EstadoCierre.pausado, motivo: reason.value);
       final enRoute = _pendingDeliveries
           .where((d) => d.status == DeliveryStatus.enRuta && d.routeId == routeId)
           .map((d) => d.id);
@@ -577,11 +576,15 @@ class DeliveryProvider extends ChangeNotifier {
     }
   }
 
-  /// Completa el recorrido y desconecta (ubicación y señal se detienen y borran).
+  /// Completa el recorrido y desconecta: se detienen la ubicación y la señal
+  /// de vida y `driver_tracking` queda cerrado como `completed`.
   Future<void> finishRoute(String routeId, String driverId) async {
     await _routes.complete(routeId);
-    await _trackingService.setRouteCompleted(driverId: driverId, routeId: routeId);
-    await _trackingService.clearTracking(driverId);
+    await _trackingService.clearTracking(
+      driverId,
+      estado: EstadoCierre.completado,
+      motivo: TrackingService.motivoCompletado,
+    );
     _connectedRouteId = null;
     _connectedDriverId = null;
     _activeRoute = null;
@@ -608,11 +611,6 @@ class DeliveryProvider extends ChangeNotifier {
         .catchError((Object e) => debugPrint('No se pudo guardar el avance de la ruta: $e'));
   }
 
-
-  // Stream de ubicación del conductor para el tracking
-  Stream<DocumentSnapshot> getDriverLocationStream(String driverId) {
-    return _trackingService.getDriverLocationStream(driverId);
-  }
 
   // Marcar llegada a una entrega.
   //

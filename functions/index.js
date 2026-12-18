@@ -729,12 +729,15 @@ exports.cifrarTarjetasEnClaro = onSchedule({ schedule: "every 1 hours", secrets:
 // =====================================================
 //
 // Un recorrido `active` significa que el conductor está navegando AHORA. La
-// app manda una señal de vida a driver_tracking cada 40 s. Si el servidor no
-// la recibe en config/operacion.minutosSinSenalParaPausar minutos (la app se
+// app manda una señal de vida a driver_tracking cada 50–60 s. Si el servidor
+// no la recibe en config/operacion.minutosSinSenalParaPausar minutos (la app se
 // cerró, se quedó sin batería o sin red), el recorrido pasa a `paused`
-// (motivo 'sin_senal'), sus entregas `enRuta` vuelven a `pendiente` y se borra
-// el seguimiento. El conductor lo continúa desde la app sin recalcular el plan.
-// Costo por corrida: 1 consulta + 1 lectura de seguimiento por recorrido activo.
+// (motivo 'sin_senal'), sus entregas `enRuta` vuelven a `pendiente` y el
+// seguimiento queda cerrado (`connected: false`, NO se borra: el panel solo
+// copia los documentos cuyo `timestamp` cambió). El conductor lo continúa
+// desde la app sin recalcular el plan.
+// Costo por corrida: 1 consulta + 1 lectura de seguimiento por recorrido activo
+// (+ 1 más dentro de la transacción de cada recorrido que se pausa).
 
 const recorridos = require("./recorridos");
 
@@ -745,24 +748,29 @@ exports.vigilarRecorridos = onSchedule({ schedule: "every 5 minutes", timeZone: 
 
   const conductores = [...new Set(activos.docs.map((d) => d.get("driverId")).filter(Boolean))];
   const seguimientos = await db.getAll(...conductores.map((id) => db.collection("driver_tracking").doc(id)));
-  const senalPorConductor = new Map(seguimientos.map((d) => [d.id, d.exists ? recorridos.aMs(d.get("timestamp")) ?? recorridos.aMs(d.get("lastUpdated")) : null]));
+  const senalPorConductor = new Map(seguimientos.map((d) => [d.id, recorridos.ultimaSenalMs(d.data())]));
+
+  const debePausar = (ruta, ultimaSenalMs) => recorridos.debePausarPorSenal({
+    ahoraMs: Date.now(),
+    ultimaSenalMs,
+    conectadoDesdeMs: Math.max(recorridos.aMs(ruta.get("startedAt")) ?? 0, recorridos.aMs(ruta.get("resumedAt")) ?? 0) || null,
+    minutosSinSenal: Number(minutos) || 10,
+  });
 
   let pausados = 0;
   for (const ruta of activos.docs) {
     const conductor = ruta.get("driverId");
-    const debePausar = recorridos.debePausarPorSenal({
-      ahoraMs: Date.now(),
-      ultimaSenalMs: senalPorConductor.get(conductor) ?? null,
-      conectadoDesdeMs: Math.max(recorridos.aMs(ruta.get("startedAt")) ?? 0, recorridos.aMs(ruta.get("resumedAt")) ?? 0) || null,
-      minutosSinSenal: Number(minutos) || 10,
-    });
-    if (!debePausar) continue;
+    if (!debePausar(ruta, senalPorConductor.get(conductor) ?? null)) continue;
 
-    // Transacción: solo pausa si sigue activo (idempotente si otra corrida o
-    // la app ya lo cambiaron) y regresa sus entregas enRuta a pendiente.
+    // Transacción: solo pausa si sigue activo y sin señal (idempotente si otra
+    // corrida o la app ya lo cambiaron), regresa sus entregas enRuta a
+    // pendiente y cierra el seguimiento conservando la última posición.
     const pausado = await db.runTransaction(async (tx) => {
+      const seguimientoRef = db.collection("driver_tracking").doc(conductor);
       const actual = await tx.get(ruta.ref);
+      const seguimiento = await tx.get(seguimientoRef);
       if (actual.get("status") !== "active") return false;
+      if (!debePausar(actual, recorridos.ultimaSenalMs(seguimiento.data()))) return false; // llegó señal
       const enRuta = await tx.get(db.collection("deliveries")
         .where("routeId", "==", ruta.id)
         .where("status", "==", "enRuta"));
@@ -776,7 +784,21 @@ exports.vigilarRecorridos = onSchedule({ schedule: "every 5 minutes", timeZone: 
       enRuta.docs
         .filter((d) => d.get("driverId") === conductor)
         .forEach((d) => tx.update(d.ref, { status: "pendiente" }));
-      tx.delete(db.collection("driver_tracking").doc(conductor));
+      if (seguimiento.exists) {
+        // Un documento ya cerrado conserva su lastPositionAt; si estaba
+        // abierto, su último timestamp fue la última señal del teléfono.
+        const yaCerrado = seguimiento.get("connected") === false;
+        tx.set(seguimientoRef, {
+          connected: false,
+          routeStatus: "paused",
+          disconnectReason: "sin_senal",
+          disconnectedAt: FieldValue.serverTimestamp(),
+          timestamp: FieldValue.serverTimestamp(),
+          ...(!yaCerrado && seguimiento.get("timestamp") ? { lastPositionAt: seguimiento.get("timestamp") } : {}),
+          speed: FieldValue.delete(),
+          heading: FieldValue.delete(),
+        }, { merge: true });
+      }
       return true;
     });
     if (pausado) pausados++;

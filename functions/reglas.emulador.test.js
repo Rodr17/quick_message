@@ -289,7 +289,7 @@ test('no puede crear un pago de una entrega no entregada, ajena o con otro monto
 
 // ---------------------------------------------------------------- seguimiento y perfil
 
-test('seguimiento en vivo: escribir, señal de vida y borrar el propio', async () => {
+test('seguimiento en vivo: escribir, señal de vida, cerrar y reabrir el propio', async () => {
   const fs = db();
   const ref = doc(fs, 'driver_tracking', CONDUCTOR);
   await assertSucceeds(setDoc(ref, { driverId: CONDUCTOR, latitude: 25.6, longitude: -100.3, timestamp: serverTimestamp() }));
@@ -301,7 +301,24 @@ test('seguimiento en vivo: escribir, señal de vida y borrar el propio', async (
     routeStatus: 'active', progress: { visited: 1, total: 3 }, nextDeliveryId: 'd2',
     lastVisitAt: Timestamp.now(), battery: 55, appVersion: '1.4.0',
   }, { merge: true }));
-  await assertSucceeds(deleteDoc(ref));
+  // Cerrar (1.5.0, TrackingService.clearTracking): ya no se borra
+  await assertSucceeds(setDoc(ref, {
+    connected: false, routeStatus: 'paused', disconnectReason: 'conductor',
+    disconnectedAt: serverTimestamp(), timestamp: serverTimestamp(), lastPositionAt: Timestamp.now(),
+    speed: deleteField(), heading: deleteField(),
+  }, { merge: true }));
+  await assertSucceeds(setDoc(ref, {
+    connected: false, routeStatus: 'completed', disconnectReason: 'completado',
+    disconnectedAt: serverTimestamp(), timestamp: serverTimestamp(),
+    speed: deleteField(), heading: deleteField(), status: 'completed', routeCompletedAt: serverTimestamp(),
+  }, { merge: true }));
+  // Reabrir al conectarse (setRouteActive)
+  await assertSucceeds(setDoc(ref, {
+    driverId: CONDUCTOR, routeId: 'r1', connected: true, routeStatus: 'active', status: 'en_route',
+    routeStartedAt: serverTimestamp(), timestamp: serverTimestamp(),
+    disconnectedAt: deleteField(), disconnectReason: deleteField(), lastPositionAt: deleteField(),
+  }, { merge: true }));
+  await assertFails(setDoc(doc(fs, 'driver_tracking', OTRO), { connected: false, timestamp: serverTimestamp() }, { merge: true }));
   await assertFails(setDoc(doc(fs, 'driver_tracking', OTRO), { latitude: 1 }));
 });
 

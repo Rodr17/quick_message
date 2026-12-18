@@ -10,6 +10,9 @@ actualizar (ver docs/ACTUALIZACIONES.md). Reglas:
   (corrección urgente) agrega `(urgente)` al final del título.
 - El CI no publica si falta la sección de la versión del tag.
 
+## 1.5.0 — 2026-12-18
+- La oficina ve al momento cuando te desconectas, cierras sesión o terminas tu recorrido, con el último lugar donde estuviste
+
 ## 1.4.0 — 2026-12-17
 - Para registrar una visita primero toca "Iniciar navegación": así la oficina te ve en el mapa mientras trabajas
 - Tu ubicación se sigue enviando aunque abras Google Maps o apagues la pantalla; verás la notificación "Quick Message · En servicio" mientras estés conectado

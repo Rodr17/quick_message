@@ -93,15 +93,18 @@ void main() {
   late Reloj reloj;
   late TrackingService tracking;
   late DeliveryProvider provider;
+  // La batería se puede cambiar por prueba (p. ej. para retrasar un envío).
+  late Future<EstadoBateria?> Function() bateria;
 
   setUp(() async {
+    bateria = () async => (nivel: 55, cargando: false);
     db = FakeFirebaseFirestore();
     gps = GpsFalso();
     reloj = Reloj();
     tracking = TrackingService(
       firestore: db,
       location: gps,
-      leerBateria: () async => (nivel: 55, cargando: false),
+      leerBateria: () => bateria(),
       leerVersionApp: () async => '1.4.0',
       reloj: () => reloj.ahora,
     );
@@ -177,7 +180,9 @@ void main() {
       expect(await provider.completeDelivery('d1', visita()), isFalse);
       expect((await leer('driver_routes/r1'))['status'], 'paused');
       expect((await leer('driver_routes/r1'))['pauseReason'], 'conductor');
-      expect(await leer('driver_tracking/$conductor'), isEmpty, reason: 'Desconectarme borra driver_tracking');
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isFalse, reason: 'Desconectarme ya no borra driver_tracking: lo cierra');
+      expect(t['timestamp'], isNotNull);
     });
   });
 
@@ -237,6 +242,7 @@ void main() {
       expect(t['battery'], 55);
       expect(t['appVersion'], '1.4.0');
       expect(t['lastVisitAt'], isA<Timestamp>());
+      expect(t['connected'], isTrue, reason: 'toda escritura normal lleva connected: true');
     });
 
     test('detenido no escribe en cada posición del GPS; en movimiento sí cada 10 s', () async {
@@ -274,6 +280,100 @@ void main() {
       await pumpEventQueue();
       expect(await provider.connectRoute(plan, conductor), isTrue);
       expect(gps.streamsAbiertos, 1);
+    });
+  });
+
+  group('driver_tracking al desconectarse (1.5.0: se cierra, no se borra)', () {
+    /// Conecta y envía una posición en movimiento; devuelve la hora del envío.
+    Future<DateTime> conectarYMoverse() async {
+      await conectar();
+      reloj.avanzar(5);
+      gps.gps.add(posicion(25.6705, -100.3005, speed: 6));
+      await pumpEventQueue();
+      expect((await leer('driver_tracking/$conductor'))['speed'], 6);
+      return reloj.ahora;
+    }
+
+    test('"Desconectarme" deja el documento de cierre con la última posición', () async {
+      final enviadaEn = await conectarYMoverse();
+      reloj.avanzar(40);
+      await provider.disconnectRoute(PauseReason.conductor);
+
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isFalse);
+      expect(t['routeStatus'], 'paused');
+      expect(t['disconnectReason'], 'conductor');
+      expect(t['disconnectedAt'], isNotNull);
+      expect(t['timestamp'], isNotNull);
+      expect(t['lastPositionAt'], Timestamp.fromDate(enviadaEn));
+      expect(t, isNot(contains('speed')));
+      expect(t, isNot(contains('heading')));
+      // Se conserva la última posición conocida y sus datos.
+      expect(t['latitude'], 25.6705);
+      expect(t['longitude'], -100.3005);
+      expect(t['routeId'], 'r1');
+      expect(t['battery'], 55);
+      expect(t['appVersion'], '1.4.0');
+      expect(tracking.isTrackingActive, isFalse);
+    });
+
+    test('cerrar sesión lo cierra con cierre_sesion (antes del signOut)', () async {
+      await conectarYMoverse();
+      await provider.resetForSignOut();
+
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isFalse);
+      expect(t['routeStatus'], 'paused');
+      expect(t['disconnectReason'], 'cierre_sesion');
+      expect((await leer('driver_routes/r1'))['pauseReason'], 'cierre_sesion');
+    });
+
+    test('terminar el recorrido lo cierra como completed', () async {
+      await conectarYMoverse();
+      await provider.finishRoute('r1', conductor);
+
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isFalse);
+      expect(t['routeStatus'], 'completed');
+      expect(t['disconnectReason'], 'completado');
+      expect(t['status'], 'completed', reason: 'contrato del panel');
+      expect(t['latitude'], 25.6705);
+    });
+
+    test('reconectar reabre: connected true y sin los datos de la desconexión', () async {
+      await conectarYMoverse();
+      await provider.disconnectRoute(PauseReason.conductor);
+      final pausado = (await provider.loadRoute('r1'))!;
+      expect(pausado.status, RouteStatus.paused);
+
+      expect(await provider.connectRoute(pausado, conductor), isTrue);
+      await pumpEventQueue();
+
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isTrue);
+      expect(t['routeStatus'], 'active');
+      expect(t['status'], 'en_route');
+      expect(t, isNot(contains('disconnectedAt')));
+      expect(t, isNot(contains('disconnectReason')));
+      expect(t, isNot(contains('lastPositionAt')));
+    });
+
+    test('un envío que estaba en curso al cerrar no reabre el documento', () async {
+      await conectarYMoverse();
+      // El siguiente envío se queda esperando la lectura de batería.
+      final lectura = Completer<EstadoBateria?>();
+      bateria = () => lectura.future;
+      reloj.avanzar(61); // fuerza a volver a leer la batería
+      gps.gps.add(posicion(25.6710, -100.3010, speed: 6));
+      await pumpEventQueue();
+
+      await provider.disconnectRoute(PauseReason.conductor);
+      lectura.complete((nivel: 50, cargando: false));
+      await pumpEventQueue();
+
+      final t = await leer('driver_tracking/$conductor');
+      expect(t['connected'], isFalse);
+      expect(t['latitude'], 25.6705, reason: 'la posición en curso no se escribió');
     });
   });
 }

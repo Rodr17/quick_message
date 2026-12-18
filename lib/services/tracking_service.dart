@@ -35,7 +35,21 @@ class ContextoRecorrido {
   };
 }
 
+/// Cómo quedó el recorrido al cerrar el seguimiento (`routeStatus` del
+/// documento de cierre). Las pausas usan `PauseReason.value` como motivo.
+enum EstadoCierre {
+  pausado('paused'),
+  completado('completed');
+
+  const EstadoCierre(this.value);
+  final String value;
+}
+
 /// Seguimiento en vivo del conductor (`driver_tracking/{driverId}`).
+///
+/// El documento NO se borra al desconectarse: queda con `connected: false` y
+/// la última posición conocida (ver [clearTracking]). El panel copia solo los
+/// documentos cuyo `timestamp` cambió, y un borrado no lo detectaría.
 ///
 /// Debe existir UNA sola instancia (la de `DeliveryProvider`): es la dueña de
 /// la suscripción al GPS (servicio en primer plano) y de la señal de vida.
@@ -92,6 +106,7 @@ class TrackingService {
 
   DateTime? _ultimoEnvio;
   Position? _ultimaPosicionEnviada;
+  DateTime? _ultimaPosicionEnviadaEn; // para `lastPositionAt` al cerrar
 
   ContextoRecorrido? _contexto;
   EstadoBateria? _bateria;
@@ -176,12 +191,19 @@ class TrackingService {
     if (driverId == null || routeId == null) return;
     _ultimoEnvio = _reloj();
     final position = _lastPosition;
-    if (position != null) _ultimaPosicionEnviada = position;
+    if (position != null) {
+      _ultimaPosicionEnviada = position;
+      _ultimaPosicionEnviadaEn = _reloj();
+    }
     await _refrescarBateria();
+    // Si mientras se leía la batería se cerró el seguimiento, no escribir:
+    // reabriría (connected: true) el documento de cierre.
+    if (_driverId != driverId || _activeRouteId != routeId) return;
     try {
       await _firestore.collection('driver_tracking').doc(driverId).set({
         'driverId': driverId,
         'routeId': routeId,
+        'connected': true,
         if (position != null) ...{
           'latitude': position.latitude,
           'longitude': position.longitude,
@@ -209,28 +231,10 @@ class TrackingService {
     _locationSubscription = null;
     _ultimoEnvio = null;
     _ultimaPosicionEnviada = null;
+    _ultimaPosicionEnviadaEn = null;
     _activeRouteId = null;
     _driverId = null;
     _contexto = null;
-  }
-
-  /// Obtiene el stream de ubicación de un conductor específico
-  Stream<DocumentSnapshot> getDriverLocationStream(String driverId) {
-    return _firestore.collection('driver_tracking').doc(driverId).snapshots();
-  }
-
-  /// Obtiene la última ubicación conocida de un conductor
-  Future<Map<String, dynamic>?> getLastKnownLocation(String driverId) async {
-    try {
-      final doc = await _firestore.collection('driver_tracking').doc(driverId).get();
-
-      if (!doc.exists) return null;
-
-      return doc.data();
-    } catch (e) {
-      debugPrint('Error obteniendo última ubicación: $e');
-      return null;
-    }
   }
 
   /// Marca que el conductor llegó a un destino.
@@ -291,32 +295,25 @@ class TrackingService {
     }
   }
 
-  /// Marca que el ruta está activa
+  /// Marca la ruta activa al conectarse o reanudar: es la primera escritura
+  /// de la conexión y reabre el documento de cierre (`connected: true`, sin
+  /// los datos de la desconexión anterior).
   Future<void> setRouteActive({required String driverId, required String routeId}) async {
     try {
       await _firestore.collection('driver_tracking').doc(driverId).set({
         'driverId': driverId,
         'routeId': routeId,
+        'connected': true,
+        'routeStatus': 'active',
         'status': 'en_route',
         'routeStartedAt': FieldValue.serverTimestamp(),
+        'timestamp': FieldValue.serverTimestamp(),
+        'disconnectedAt': FieldValue.delete(),
+        'disconnectReason': FieldValue.delete(),
+        'lastPositionAt': FieldValue.delete(),
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('Error activando ruta: $e');
-    }
-  }
-
-  /// Marca que la ruta fue completada
-  Future<void> setRouteCompleted({required String driverId, required String routeId}) async {
-    try {
-      await _firestore.collection('driver_tracking').doc(driverId).update({
-        'status': 'completed',
-        'routeCompletedAt': FieldValue.serverTimestamp(),
-      });
-
-      // Detener tracking
-      await stopTracking();
-    } catch (e) {
-      debugPrint('Error completando ruta: $e');
     }
   }
 
@@ -326,13 +323,38 @@ class TrackingService {
   /// Obtiene el ID de la ruta activa
   String? get activeRouteId => _activeRouteId;
 
-  /// Limpia los datos de tracking al cerrar sesión
-  Future<void> clearTracking(String driverId) async {
+  /// Motivo del cierre al terminar el recorrido (las pausas usan
+  /// `PauseReason.value`: `conductor`, `cierre_sesion`, `sin_senal`).
+  static const motivoCompletado = 'completado';
+
+  /// Detiene el GPS y deja `driver_tracking/{driverId}` como documento de
+  /// cierre: `connected: false`, cómo quedó el recorrido y por qué, con la
+  /// última posición conocida (latitude/longitude, routeId, battery y
+  /// appVersion se conservan; speed y heading se quitan). Cambia `timestamp`
+  /// para que el panel lo detecte en su siguiente ciclo.
+  ///
+  /// Al cerrar sesión debe llamarse ANTES de `signOut()` (las reglas exigen
+  /// sesión para escribir).
+  Future<void> clearTracking(String driverId, {required EstadoCierre estado, required String motivo}) async {
+    final ultimaPosicionEn = _ultimaPosicionEnviadaEn;
     try {
       await stopTracking();
-      await _firestore.collection('driver_tracking').doc(driverId).delete();
+      await _firestore.collection('driver_tracking').doc(driverId).set({
+        'connected': false,
+        'routeStatus': estado.value,
+        'disconnectReason': motivo,
+        'disconnectedAt': FieldValue.serverTimestamp(),
+        'timestamp': FieldValue.serverTimestamp(),
+        if (ultimaPosicionEn != null) 'lastPositionAt': Timestamp.fromDate(ultimaPosicionEn),
+        'speed': FieldValue.delete(),
+        'heading': FieldValue.delete(),
+        if (estado == EstadoCierre.completado) ...{
+          'status': 'completed', // contrato del panel
+          'routeCompletedAt': FieldValue.serverTimestamp(),
+        },
+      }, SetOptions(merge: true));
     } catch (e) {
-      debugPrint('Error limpiando tracking: $e');
+      debugPrint('Error cerrando el seguimiento: $e');
     }
   }
 }

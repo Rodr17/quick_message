@@ -41,12 +41,12 @@ aparte. La app es responsable de que el estado diga la verdad; el panel solo lo 
 
 | Transición | Quién | `driver_routes` | Entregas restantes | `driver_tracking` |
 |---|---|---|---|---|
-| Iniciar | App | `active`, `startedAt` (solo la 1.ª vez) | `pendiente → enRuta` | Ubicación + señal cada 40 s |
-| Desconectarse (botón o atrás con confirmación) | App | `paused`, `pausedAt`, `pauseReason: conductor` | `enRuta → pendiente` (conservan `routeId`/`routeOrder`) | Se detiene y se borra |
-| Cerrar sesión con el recorrido activo | App | `paused`, `pauseReason: cierre_sesion` | `enRuta → pendiente` | Se borra |
-| Continuar recorrido | App | `active`, `resumedAt` (sin recalcular) | `pendiente → enRuta` | Se reanuda |
-| Sin señal > 10 min | `vigilarRecorridos` | `paused`, `pauseReason: sin_senal` | `enRuta → pendiente` | Se borra |
-| Última parada | App | `completed`, `completedAt` | Todas `entregada` | Se borra |
+| Iniciar | App | `active`, `startedAt` (solo la 1.ª vez) | `pendiente → enRuta` | Se reabre (`connected: true`); ubicación + señal de vida cada 50–60 s |
+| Desconectarse (botón o atrás con confirmación) | App | `paused`, `pausedAt`, `pauseReason: conductor` | `enRuta → pendiente` (conservan `routeId`/`routeOrder`) | Se detiene y se cierra: `connected: false`, `routeStatus: paused`, `disconnectReason: conductor` |
+| Cerrar sesión con el recorrido activo | App | `paused`, `pauseReason: cierre_sesion` | `enRuta → pendiente` | Se cierra (`disconnectReason: cierre_sesion`) |
+| Continuar recorrido | App | `active`, `resumedAt` (sin recalcular) | `pendiente → enRuta` | Se reabre (`connected: true`) |
+| Sin señal > 10 min | `vigilarRecorridos` | `paused`, `pauseReason: sin_senal` | `enRuta → pendiente` | Se cierra (`disconnectReason: sin_senal`) |
+| Última parada | App | `completed`, `completedAt` | Todas `entregada` | Se cierra (`routeStatus: completed`, `disconnectReason: completado`) |
 
 - Cada transición agrega `{tipo, en, motivo, origen}` al arreglo `events` del
   recorrido (`iniciado`, `pausado`, `reanudado`, `completado`) y actualiza
